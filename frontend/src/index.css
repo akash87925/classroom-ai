@@ -1,0 +1,228 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ======================================================================
+   Premium Green & Black design system
+   ====================================================================== */
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    /* Safety net for small screens: clip any accidental horizontal overflow so
+       the page never scrolls sideways. `clip` (unlike `hidden`) does not create
+       a scroll container, so the sticky Topbar keeps working. */
+    overflow-x: clip;
+  }
+
+  body {
+    @apply bg-base text-ink font-sans antialiased;
+    margin: 0;
+    min-height: 100vh;
+  }
+
+  /* Media can never widen the layout past the viewport. */
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+  }
+
+  /* Ambient background glow shared by every page. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(60rem 40rem at 78% -8%, rgba(16, 185, 129, 0.16), transparent 60%),
+      radial-gradient(48rem 34rem at 8% 6%, rgba(22, 163, 74, 0.12), transparent 62%);
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
+  ::selection {
+    background: rgba(16, 185, 129, 0.34);
+    color: #ffffff;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #26382c transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #26382c;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #16a34a;
+    background-clip: content-box;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-display tracking-tight;
+  }
+}
+
+@layer components {
+  /* ---------- Surfaces ---------- */
+  .card {
+    @apply rounded-2xl border border-line bg-card shadow-card;
+  }
+
+  .glass {
+    @apply rounded-2xl border border-line/80 bg-card/70 backdrop-blur-xl shadow-card;
+  }
+
+  .glass-strong {
+    @apply rounded-2xl border border-emerald/25 bg-surface/85 backdrop-blur-2xl shadow-glow-sm;
+  }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+           transition-all duration-200 focus:outline-none focus-visible:ring-2
+           focus-visible:ring-emerald/60 focus-visible:ring-offset-2 focus-visible:ring-offset-base
+           disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .btn-primary {
+    @apply btn text-[#04120A] shadow-glow-sm
+           bg-gradient-to-r from-primary via-emerald to-light
+           hover:shadow-glow hover:-translate-y-0.5 active:translate-y-0;
+  }
+
+  .btn-secondary {
+    @apply btn border border-line bg-surface/80 text-ink hover:border-emerald/50 hover:bg-card;
+  }
+
+  .btn-ghost {
+    @apply btn text-muted hover:bg-card hover:text-ink;
+  }
+
+  .btn-danger {
+    @apply btn border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20;
+  }
+
+  /* ---------- Forms ---------- */
+  .input {
+    @apply w-full rounded-xl border border-line bg-base/70 px-3.5 py-2.5 text-sm text-ink
+           placeholder:text-muted/70 transition-colors duration-200
+           focus:border-emerald/70 focus:outline-none focus:ring-2 focus:ring-emerald/25;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted;
+  }
+
+  /* ---------- Badges & chips ---------- */
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold;
+  }
+
+  .badge-green {
+    @apply badge border-emerald/35 bg-emerald/12 text-light;
+  }
+
+  .badge-amber {
+    @apply badge border-amber-400/35 bg-amber-400/12 text-amber-300;
+  }
+
+  .badge-red {
+    @apply badge border-red-500/35 bg-red-500/12 text-red-300;
+  }
+
+  .badge-slate {
+    @apply badge border-line bg-surface text-muted;
+  }
+
+  /* ---------- Tables ---------- */
+  .data-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+
+  .data-table thead th {
+    @apply whitespace-nowrap border-b border-line px-4 py-3 text-xs font-semibold uppercase
+           tracking-wider text-muted;
+  }
+
+  .data-table tbody td {
+    @apply border-b border-line/60 px-4 py-3 text-muted;
+  }
+
+  .data-table tbody tr {
+    @apply transition-colors duration-150 hover:bg-surface/60;
+  }
+
+  /* ---------- Misc ---------- */
+  .kpi-value {
+    @apply font-display text-3xl font-800 leading-none tracking-tight text-ink;
+  }
+
+  .divider {
+    @apply h-px w-full bg-gradient-to-r from-transparent via-line to-transparent;
+  }
+
+  .focus-card:hover {
+    @apply -translate-y-1 border-emerald/45 shadow-glow-sm;
+  }
+
+  .section-pad {
+    @apply mx-auto w-full max-w-7xl px-5 sm:px-8 lg:px-10;
+  }
+}
+
+@layer utilities {
+  .text-gradient {
+    background: linear-gradient(120deg, #ffffff 0%, #86efac 55%, #10b981 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .font-800 {
+    font-weight: 800;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* Respect reduced-motion preferences. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

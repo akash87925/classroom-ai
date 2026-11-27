@@ -1,0 +1,26 @@
+{
+  "model_name": "..\\yolo11n.pt",
+  "trained_at": "2026-11-12T15:12:38.651641",
+  "epochs": 1,
+  "img_size": 320,
+  "batch_size": 4,
+  "device": "cpu",
+  "classes": [
+    "Attentive",
+    "Watching Phone",
+    "Writing",
+    "Standing",
+    "Bowed Down",
+    "Sleeping",
+    "Talking",
+    "Reading"
+  ],
+  "checkpoint_path": "C:\\Users\\akash\\OneDrive\\Desktop\\akashakashmajor\\classroom_behaviour_detection\\runs\\detect\\init_weights\\weights\\best.pt",
+  "metrics": {
+    "metrics/precision(B)": 0.1556790229274545,
+    "metrics/recall(B)": 0.3125,
+    "metrics/mAP50(B)": 0.20770310572749834,
+    "metrics/mAP50-95(B)": 0.10678769911625852,
+    "fitness": 0.10678769911625852
+  }
+}

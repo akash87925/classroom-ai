@@ -1,0 +1,993 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Camera,
+  Play,
+  Square,
+  RotateCcw,
+  Cpu,
+  Activity,
+  Users,
+  Zap,
+  ShieldCheck,
+  Upload,
+  SwitchCamera,
+  Wifi,
+  WifiOff,
+  Fingerprint,
+} from 'lucide-react'
+import Badge from '../components/common/Badge.jsx'
+import Button from '../components/common/Button.jsx'
+import { PageLoader } from '../components/common/LoadingSpinner.jsx'
+import { useAsync } from '../hooks/useAsync.js'
+import { inferenceApi, systemApi } from '../services/api.js'
+import { formatNumber } from '../utils/format.js'
+
+/**
+ * Live Camera Vision — YOLO person tracking and per-person activity inference.
+ *
+ * The camera stream is drawn into a <video>. On a self-scheduling loop a frame
+ * is snapshotted, downscaled and POSTed to /api/inference/detect, which runs
+ * the project's existing Python detector. The returned boxes (track_id,
+ * class_name, confidence, bbox) are painted on a <canvas> overlay sized to the
+ * *captured* frame, so the boxes stay aligned on any camera aspect ratio
+ * (portrait phone, 4:3 laptop webcam, 16:9 tablet) instead of drifting off.
+ *
+ * Everything is computed on the backend, so a phone and a laptop viewing the
+ * same stream receive identical results.
+ */
+
+// Capture/throughput presets, ordered light -> heavy. The live loop walks this
+// scale from the measured round-trip latency so a phone throttles itself while
+// a laptop keeps a high frame rate. Backend inference is CPU-bound, so the
+// main lever for battery/CPU is how often and how large a frame we upload.
+const QUALITY_LEVELS = [
+  { captureW: 480, intervalMs: 120, jpeg: 0.6, label: 'Low' },
+  { captureW: 640, intervalMs: 80, jpeg: 0.65, label: 'Medium' },
+  { captureW: 768, intervalMs: 50, jpeg: 0.7, label: 'High' },
+  { captureW: 960, intervalMs: 40, jpeg: 0.75, label: 'Ultra' },
+]
+const DEFAULT_QUALITY = 1
+
+/** Turn a getUserMedia rejection into a message a student can act on. */
+function cameraErrorMessage(err) {
+  const name = err?.name || ''
+  if (!window.isSecureContext) {
+    return 'Camera access needs a secure context. Open the app over HTTPS or from localhost (a plain http:// LAN address will not work on mobile).'
+  }
+  switch (name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Camera permission was denied. Allow camera access for this site in your browser settings, then try again — or use Snapshot / Upload.'
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return 'No camera was found on this device. Use Snapshot / Upload to test with a photo instead.'
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'The camera is already in use by another app or tab. Close it and try again.'
+    case 'OverconstrainedError':
+      return 'This device cannot provide the requested camera. Try switching cameras.'
+    default:
+      return `Could not start the camera: ${err?.message || err}`
+  }
+}
+
+export default function LiveCamera() {
+  const videoRef = useRef(null)
+  const overlayRef = useRef(null)
+  const captureCanvasRef = useRef(null)
+  const streamRef = useRef(null)
+  const timerRef = useRef(null)
+  const runningRef = useRef(false)
+  const frameCountRef = useRef(0)
+  const inflightRef = useRef(false)
+  const fpsSamplesRef = useRef([])
+  const startingRef = useRef(false)
+  const inferenceStartingRef = useRef(false)
+  const runGenerationRef = useRef(0)
+  const streamIdRef = useRef(null)
+  const qualityRef = useRef(DEFAULT_QUALITY)
+  const latencyRef = useRef(0)
+  // Preferred camera. `null` means "follow the facing mode"; a device id means
+  // the user explicitly picked a camera from the list.
+  const deviceIdRef = useRef(null)
+  const tickRef = useRef(null)
+
+  const [running, setRunning] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const [error, setError] = useState('')
+  const [fps, setFps] = useState(0)
+  const [latency, setLatency] = useState(0)
+  const [people, setPeople] = useState(0)
+  const [detections, setDetections] = useState([])
+  const [quality, setQuality] = useState(DEFAULT_QUALITY)
+  const [facing, setFacing] = useState('environment')
+  const [cameras, setCameras] = useState([])
+  const [activeDevice, setActiveDevice] = useState('')
+  const [connected, setConnected] = useState(true)
+  // mediaAspect drives the viewport box so the video/canvas fill it exactly.
+  const [mediaAspect, setMediaAspect] = useState(16 / 9)
+  const [snapshot, setSnapshot] = useState(null)
+  const [snapshotResult, setSnapshotResult] = useState(null)
+  const [activeTracks, setActiveTracks] = useState(0)
+
+  const model = useAsync(() => systemApi.modelStatus().then((r) => r.data), [])
+  const classes = useAsync(() => systemApi.classes().then((r) => r.data), [])
+  const infStatus = useAsync(() => inferenceApi.status().then((r) => r.data), [])
+
+  // Engine pre-flight probes can fail transiently (an aborted fetch while the
+  // dev server full-reloads, or a backend restart mid-request). A failed probe
+  // used to leave the page permanently stuck on the "engine not ready" banner;
+  // now we quietly re-probe a few times before giving up.
+  const probeRetryRef = useRef(0)
+  useEffect(() => {
+    const modelMissing = !model.data && Boolean(model.error)
+    const infMissing = !infStatus.data && Boolean(infStatus.error)
+    if (!modelMissing && !infMissing) return
+    if (probeRetryRef.current >= 3) return
+    const timer = setTimeout(() => {
+      probeRetryRef.current += 1
+      if (!model.data) model.reload().catch(() => {})
+      if (!infStatus.data) infStatus.reload().catch(() => {})
+    }, 1000)
+    return () => clearTimeout(timer)
+  }, [model.data, model.error, infStatus.data, infStatus.error, model.reload, infStatus.reload])
+
+  const colorMap = useMemo(() => {
+    const map = {}
+    ;(classes.data?.classes || []).forEach((c) => {
+      map[c.name] = c.color
+    })
+    return map
+  }, [classes.data])
+
+  // ------------------------------------------------------------------ //
+  // Camera
+  // ------------------------------------------------------------------ //
+  const refreshDevices = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices()
+      setCameras(list.filter((d) => d.kind === 'videoinput'))
+    } catch {
+      /* enumeration is best-effort */
+    }
+  }
+
+  const stopTracks = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) videoRef.current.srcObject = null
+  }
+
+  const startCamera = async (facingMode = facing) => {
+    // Guard against two "Start Camera" taps in quick succession: a second
+    // getUserMedia would reassign srcObject and interrupt the pending play().
+    if (startingRef.current) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError(cameraErrorMessage({}))
+      return
+    }
+    startingRef.current = true
+    setError('')
+    try {
+      stopTracks()
+      const wantsDevice = Boolean(deviceIdRef.current)
+      const base = {
+        audio: false,
+        video: wantsDevice
+          ? { deviceId: { exact: deviceIdRef.current }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          : { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      }
+      let stream
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(base)
+      } catch (err) {
+        // A deviceId can go stale (camera unplugged, browser recycled it) and
+        // facingMode may not exist on desktop — retry with plain defaults.
+        if (err?.name === 'OverconstrainedError' || wantsDevice) {
+          deviceIdRef.current = null
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+        } else {
+          throw err
+        }
+      }
+      streamRef.current = stream
+      const video = videoRef.current
+      if (video) {
+        video.srcObject = stream
+        try {
+          await video.play()
+        } catch (playErr) {
+          // AbortError ("interrupted by a new load request") means a newer
+          // play()/load superseded this one; the stream is still attached.
+          if (playErr?.name !== 'AbortError') throw playErr
+        }
+      }
+      // Read back what the browser actually gave us and sync the UI with it.
+      const track = stream.getVideoTracks()[0]
+      const settings = track?.getSettings?.() || {}
+      if (settings.deviceId && !deviceIdRef.current) deviceIdRef.current = settings.deviceId
+      if (settings.deviceId) setActiveDevice(settings.deviceId)
+      if (settings.facingMode) setFacing(settings.facingMode)
+      await refreshDevices()
+      setReady(true)
+    } catch (err) {
+      setError(cameraErrorMessage(err))
+      stopTracks()
+    } finally {
+      startingRef.current = false
+    }
+  }
+
+  const switchCamera = async () => {
+    const next = facing === 'environment' ? 'user' : 'environment'
+    deviceIdRef.current = null
+    setFacing(next)
+    setSwitching(true)
+    stopInference()
+    // A different camera is a different scene. Reset ByteTrack on the backend
+    // so the new camera's people cannot inherit the previous camera's IDs and
+    // last known positions (which would show as ghost boxes at stale spots).
+    await resetTracking()
+    await startCamera(next)
+    setSwitching(false)
+  }
+
+  const selectCamera = async (deviceId) => {
+    deviceIdRef.current = deviceId
+    setSwitching(true)
+    stopInference()
+    await resetTracking()
+    await startCamera()
+    setSwitching(false)
+  }
+
+  const stopCamera = () => {
+    stopInference()
+    stopTracks()
+    startingRef.current = false
+    setReady(false)
+    setActiveTracks(0)
+    setDetections([])
+    setPeople(0)
+    setFps(0)
+    setLatency(0)
+    clearOverlay()
+  }
+
+  const clearSnapshot = () => {
+    if (snapshot) URL.revokeObjectURL(snapshot)
+    setSnapshot(null)
+    setSnapshotResult(null)
+    setDetections([])
+    setPeople(0)
+    setActiveTracks(0)
+    clearOverlay()
+  }
+
+  const clearOverlay = () => {
+    const canvas = overlayRef.current
+    const ctx = canvas?.getContext('2d')
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height)
+  }
+
+  // ------------------------------------------------------------------ //
+  // Live inference loop
+  // ------------------------------------------------------------------ //
+  const sendFrame = async (blob, frameNo, streamId, generation) => {
+    if (inflightRef.current) return
+    inflightRef.current = true
+    const t0 = performance.now()
+    try {
+      // temporal=true: the backend confirms each track ID across consecutive
+      // frames and forgets it as soon as the person stops being detected, so
+      // the boxes we paint are always the *current* frame's people.
+      const { data } = await inferenceApi.detect(blob, frameNo, true, streamId)
+      if (!runningRef.current || generation !== runGenerationRef.current) return
+      const ms = performance.now() - t0
+      setConnected(true)
+      const backendLatency = Number(data.inference_ms)
+      setLatency(Number.isFinite(backendLatency) ? Math.round(backendLatency) : Math.round(ms))
+      adaptQuality(ms)
+      fpsSamplesRef.current.push(performance.now())
+      const cutoff = performance.now() - 3000
+      fpsSamplesRef.current = fpsSamplesRef.current.filter((t) => t > cutoff)
+      const sampleCount = fpsSamplesRef.current.length
+      const sampleSpan = sampleCount > 1
+        ? fpsSamplesRef.current[sampleCount - 1] - fpsSamplesRef.current[0]
+        : 0
+      setFps(sampleSpan > 0 ? Math.round(((sampleCount - 1) * 1000) / sampleSpan) : 0)
+      const dets = data.detections || []
+      setActiveTracks(new Set(dets.filter((d) => d.track_id != null).map((d) => d.track_id)).size)
+      drawDetections(dets, data.width, data.height)
+      setDetections(dets)
+      // People = how many are visible right now. `unique_tracks` is a running
+      // session total and would grow as people come and go.
+      setPeople(data.person_count ?? dets.length)
+    } catch (err) {
+      if (!runningRef.current || generation !== runGenerationRef.current) return
+      // Backend unreachable or request aborted. The picture on the overlay is
+      // now from a frame we can no longer verify, so clear it rather than
+      // leave stale boxes behind while we reconnect.
+      setConnected(false)
+      if (err?.status === 409) setError(err.message)
+      setDetections([])
+      setPeople(0)
+      setActiveTracks(0)
+      clearOverlay()
+    } finally {
+      inflightRef.current = false
+    }
+  }
+
+  /** Nudge the quality level up or down from the smoothed round-trip latency. */
+  const adaptQuality = (ms) => {
+    // Exponential moving average so one slow frame doesn't thrash the level.
+    latencyRef.current = latencyRef.current ? latencyRef.current * 0.7 + ms * 0.3 : ms
+    const ema = latencyRef.current
+    if (ema > 1600 && qualityRef.current > 0) {
+      qualityRef.current -= 1
+    } else if (ema < 350 && qualityRef.current < QUALITY_LEVELS.length - 1) {
+      qualityRef.current += 1
+    }
+    setQuality((q) => (q === qualityRef.current ? q : qualityRef.current))
+  }
+
+  const tick = async (generation = runGenerationRef.current) => {
+    if (!runningRef.current || generation !== runGenerationRef.current) return
+    const video = videoRef.current
+    if (video && video.videoWidth) {
+      // Keep the viewport box in sync with the camera's real aspect ratio; it
+      // changes when a phone is rotated or the front/rear camera is swapped.
+      const aspect = video.videoWidth / video.videoHeight
+      setMediaAspect((a) => (Math.abs(a - aspect) > 0.01 ? aspect : a))
+
+      const q = QUALITY_LEVELS[qualityRef.current]
+      const scale = Math.min(1, q.captureW / video.videoWidth)
+      const cap = captureCanvasRef.current || document.createElement('canvas')
+      captureCanvasRef.current = cap
+      cap.width = Math.max(1, Math.round(video.videoWidth * scale))
+      cap.height = Math.max(1, Math.round(video.videoHeight * scale))
+      cap.getContext('2d').drawImage(video, 0, 0, cap.width, cap.height)
+      const blob = await new Promise((resolve) =>
+        cap.toBlob((b) => resolve(b), 'image/jpeg', q.jpeg),
+      )
+      if (blob && runningRef.current && generation === runGenerationRef.current) {
+        const frameNo = frameCountRef.current++
+        const streamId = streamIdRef.current
+        if (streamId) await sendFrame(blob, frameNo, streamId, generation)
+      }
+    }
+    if (!runningRef.current || generation !== runGenerationRef.current) return
+    // Skip the inference cadence when the tab is hidden — a phone in a pocket
+    // must not keep uploading frames and burning battery.
+    const hidden = typeof document !== 'undefined' && document.hidden
+    const base = QUALITY_LEVELS[qualityRef.current].intervalMs
+    timerRef.current = setTimeout(
+      () => tickRef.current?.(generation),
+      hidden ? Math.max(base, 1500) : connected ? base : Math.max(base, 1200),
+    )
+  }
+  tickRef.current = tick
+
+  const startInference = async () => {
+    if (!ready || snapshot || runningRef.current || inferenceStartingRef.current) return
+    inferenceStartingRef.current = true
+    const generation = ++runGenerationRef.current
+    try {
+      const streamId = await resetTracking(false)
+      if (!streamId || generation !== runGenerationRef.current || !ready) return
+      setRunning(true)
+      runningRef.current = true
+      frameCountRef.current = 0
+      fpsSamplesRef.current = []
+      tickRef.current?.(generation)
+    } finally {
+      inferenceStartingRef.current = false
+    }
+  }
+
+  const stopInference = () => {
+    runGenerationRef.current += 1
+    runningRef.current = false
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setRunning(false)
+    setDetections([])
+    setPeople(0)
+    setActiveTracks(0)
+    setFps(0)
+    clearOverlay()
+    void resetTracking(false)
+  }
+
+  const resetTracking = async (invalidate = true) => {
+    if (invalidate) {
+      runGenerationRef.current += 1
+      runningRef.current = false
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      setRunning(false)
+    }
+    try {
+      const { data } = await inferenceApi.reset()
+      streamIdRef.current = data.stream_id
+      setActiveTracks(0)
+      setDetections([])
+      setPeople(0)
+      clearOverlay()
+      return data.stream_id
+    } catch {
+      setConnected(false)
+      setError('Could not reset tracking. Please retry.')
+      return null
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Overlay — reference-style: corner accents + "ID: N | LABEL | XX%" pill
+  // ------------------------------------------------------------------ //
+  /**
+   * Paint boxes onto a canvas sized to the *captured* frame. The canvas is
+   * stretched by CSS to the viewport box, which shares the camera's aspect
+   * ratio, so box coordinates need no letterbox correction on any device.
+   *
+   * Label format: "ID: N | ACTIVITY | XX%"
+   */
+  const drawDetections = (dets, width, height) => {
+    const canvas = overlayRef.current
+    if (!canvas || !width || !height) return
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    ctx.clearRect(0, 0, width, height)
+
+    // Scale so text/lines stay legible at any CSS display size.
+    const cssWidth = canvas.clientWidth || width
+    const pxPerCss = Math.max(1, width / cssWidth)
+    const lineW = Math.max(1.5, Math.round(2 * pxPerCss))
+    const fontPx = Math.max(10, Math.round(10 * pxPerCss))
+    const pad = Math.round(fontPx * 0.40)
+    const cornerLen = Math.round(fontPx * 1.45)
+
+    dets.forEach((d) => {
+      if (!Array.isArray(d.bbox) || d.bbox.length !== 4) return
+      const coords = d.bbox.map(Number)
+      if (!coords.every(Number.isFinite)) return
+      const x1 = Math.min(width, Math.max(0, coords[0]))
+      const y1 = Math.min(height, Math.max(0, coords[1]))
+      const x2 = Math.min(width, Math.max(0, coords[2]))
+      const y2 = Math.min(height, Math.max(0, coords[3]))
+      const bw = x2 - x1
+      const bh = y2 - y1
+      if (bw < 4 || bh < 4) return // skip degenerate boxes
+
+      // Per-class color — prefer live colorMap from API, fall back to constants.
+      const color = d.class_name === 'UNKNOWN'
+        ? '#64748B'
+        : (colorMap[d.class_name] || '#22D3EE')
+
+      // ── Bounding box ──────────────────────────────────────────────
+      ctx.lineWidth = lineW
+      ctx.strokeStyle = color
+      ctx.strokeRect(x1, y1, bw, bh)
+
+      // ── Corner accent markers (L-shaped) ─────────────────────────
+      ctx.lineWidth = Math.max(lineW + 1, Math.round(3 * pxPerCss))
+      ctx.strokeStyle = color
+      const cl = Math.min(cornerLen, bw * 0.30, bh * 0.30)
+      ;[
+        [x1, y1,  1,  1],  // top-left
+        [x2, y1, -1,  1],  // top-right
+        [x1, y2,  1, -1],  // bottom-left
+        [x2, y2, -1, -1],  // bottom-right
+      ].forEach(([cx, cy, dx, dy]) => {
+        ctx.beginPath()
+        ctx.moveTo(cx + dx * cl, cy)
+        ctx.lineTo(cx, cy)
+        ctx.lineTo(cx, cy + dy * cl)
+        ctx.stroke()
+      })
+
+      // ── Label pill: "ID: N | ACTIVITY | XX%" ─────────────────────
+      const idPart = d.track_id != null ? `ID: ${d.track_id}` : 'ID: ?'
+      const actPart = (d.class_name || 'UNKNOWN').toUpperCase()
+      const pctPart = `${Math.round((d.confidence || 0) * 100)}%`
+      const label = `${idPart}  |  ${actPart}  |  ${pctPart}`
+
+      ctx.font = `bold ${fontPx}px "Courier New", "Consolas", monospace`
+      const textW = ctx.measureText(label).width
+      const pillW = textW + pad * 2 + 4
+      const pillH = fontPx + pad * 2
+
+      // Prefer above the box; if too close to top edge, go below.
+      const aboveY = y1 - pillH - 3
+      const preferredY = aboveY >= 0 ? aboveY : y2 + 3
+      const pillY = Math.max(0, Math.min(height - pillH, preferredY))
+      const pillX = Math.max(0, Math.min(width - pillW, x1))
+
+      // Dark semi-transparent background
+      ctx.fillStyle = 'rgba(10, 10, 10, 0.80)'
+      ctx.beginPath()
+      ctx.roundRect
+        ? ctx.roundRect(pillX, pillY, pillW, pillH, 3)
+        : ctx.rect(pillX, pillY, pillW, pillH)
+      ctx.fill()
+
+      // Coloured left accent bar
+      ctx.fillStyle = color
+      ctx.fillRect(pillX, pillY, 3, pillH)
+
+      // White text
+      ctx.fillStyle = '#FFFFFF'
+      ctx.fillText(label, pillX + pad + 3, pillY + fontPx + pad * 0.6)
+    })
+  }
+
+  // ------------------------------------------------------------------ //
+  // Snapshot / upload mode for devices without camera access
+  // ------------------------------------------------------------------ //
+  const handleSnapshot = async (e) => {
+    const file = e.target.files?.[0]
+    // Allow re-selecting the same file next time.
+    e.target.value = ''
+    if (!file) return
+    setError('')
+    stopCamera()
+    const streamId = await resetTracking()
+    if (!streamId) {
+      setError('Could not reset the detection stream. Please retry.')
+      return
+    }
+    setSnapshot(URL.createObjectURL(file))
+    setSnapshotResult(null)
+    try {
+      // Re-encode to JPEG before uploading. The backend's OpenCV build cannot
+      // decode every format the browser can display (e.g. WebP/AVIF saved from
+      // the web), which surfaced as "Could not decode the uploaded image".
+      const jpeg = await fileToJpegBlob(file)
+      // temporal=false: a still photo has no previous frame to confirm against.
+      const { data } = await inferenceApi.detect(jpeg, 0, false, streamId)
+      setConnected(true)
+      setSnapshotResult(data)
+      setDetections(data.detections || [])
+      setPeople(data.person_count ?? 0)
+      // Paint the boxes onto the overlay so detections are visible on the
+      // uploaded image itself, not only in the results table below.
+      drawDetections(data.detections || [], data.width, data.height)
+    } catch (err) {
+      setError(err.message || 'Snapshot detection failed.')
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Lifecycle
+  // ------------------------------------------------------------------ //
+  useEffect(() => {
+    return () => {
+      if (snapshot) URL.revokeObjectURL(snapshot)
+    }
+  }, [snapshot])
+
+  useEffect(() => {
+    const onDeviceChange = () => refreshDevices()
+    const onOnline = () => {
+      setConnected(true)
+      qualityRef.current = DEFAULT_QUALITY
+    }
+    const onOffline = () => setConnected(false)
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      runningRef.current = false
+      runGenerationRef.current += 1
+      if (timerRef.current) clearTimeout(timerRef.current)
+      stopTracks()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const classCounts = useMemo(() => {
+    const counts = {}
+    detections.forEach((d) => {
+      counts[d.class_name] = (counts[d.class_name] || 0) + 1
+    })
+    return Object.entries(counts).sort((a, b) => b[1] - a[1])
+  }, [detections])
+
+  if (model.loading && !model.data) return <PageLoader label="Running engine pre-flight…" />
+
+  const info = model.data || {}
+
+  // Readiness is derived from two independent probes (model-status + inference
+  // status) so a single transient request failure never leaves the UI stuck on
+  // the "not ready" banner. `undefined` means "still unknown", not "not ready".
+  const infReady = infStatus.data?.ready
+  const engineReady = infReady === true || (infReady === undefined && info.model_available === true)
+  const engineUnknown = infReady === undefined && info.model_available === undefined
+  const engineError =
+    infStatus.data?.error ||
+    (model.error && !infStatus.data ? 'Could not reach the detection service.' : null)
+
+  const qualityLabel = QUALITY_LEVELS[quality]?.label || 'Medium'
+  const multipleCameras = cameras.length > 1
+
+  return (
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-800 text-ink sm:text-xl">Live Camera Vision</h2>
+          <p className="mt-1 text-xs text-muted sm:text-sm">
+            Real-time individual student tracking and behaviour recognition powered by YOLO12m,
+            ByteTrack, posture kinematics, and multimodal action fusion.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {connected ? (
+            <Badge tone="green">
+              <Wifi className="h-3.5 w-3.5" /> Connected
+            </Badge>
+          ) : (
+            <Badge tone="red">
+              <WifiOff className="h-3.5 w-3.5" /> Reconnecting…
+            </Badge>
+          )}
+          {engineReady ? (
+            <Badge tone="green" pulse>
+              Engine Ready
+            </Badge>
+          ) : engineUnknown ? (
+            <Badge tone="amber">Verifying Engine…</Badge>
+          ) : (
+            <Badge tone="amber">Setup Required</Badge>
+          )}
+        </div>
+      </div>
+
+      {/* Engine health banner — only when the engine is definitively unusable */}
+      {!engineReady && !engineUnknown && (
+        <div className="card flex items-start gap-3 border-amber-400/30 bg-amber-400/5 p-4 sm:p-5">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+          <div>
+            <h3 className="text-sm font-bold text-amber-300">Detection engine not ready</h3>
+            <p className="mt-1 text-xs text-muted">
+              {engineError ||
+                'Place the trained best.pt in the models/ directory or set CBD_MODEL_PATH. Until then live detection is unavailable.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        {/* Live camera viewport */}
+        <div className="lg:col-span-2">
+          <div className="card overflow-hidden p-0">
+            {/* The viewport box matches the media's aspect ratio, so video and
+                overlay canvas fill it exactly on any device orientation. */}
+            <div
+              className="relative mx-auto bg-black"
+              style={{
+                aspectRatio: String(mediaAspect),
+                width: `min(100%, ${Math.max(1, mediaAspect * 70)}vh)`,
+                maxHeight: '70vh',
+              }}
+            >
+              {snapshot ? (
+                <img
+                  src={snapshot}
+                  alt="snapshot"
+                  className="absolute inset-0 h-full w-full object-contain"
+                  onLoad={(e) =>
+                    setMediaAspect(e.target.naturalWidth / Math.max(1, e.target.naturalHeight))
+                  }
+                />
+              ) : (
+                <video
+                  ref={videoRef}
+                  playsInline
+                  autoPlay
+                  muted
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              )}
+              <canvas
+                ref={overlayRef}
+                className="absolute inset-0 h-full w-full"
+                style={{ pointerEvents: 'none' }}
+              />
+              {!ready && !snapshot && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center">
+                  <Camera className="h-9 w-9 text-muted sm:h-10 sm:w-10" />
+                  <p className="text-sm text-muted">Camera not started</p>
+                  <Button icon={Play} onClick={() => startCamera()} disabled={!engineReady}>
+                    Start Camera
+                  </Button>
+                  {!window.isSecureContext && (
+                    <p className="max-w-xs text-[11px] leading-relaxed text-amber-300">
+                      Mobile browsers only allow camera access over HTTPS or localhost.
+                    </p>
+                  )}
+                </div>
+              )}
+              {running && (
+                <div className="absolute left-2 top-2 flex items-center gap-2 rounded-full bg-red-600/85 px-2.5 py-1 text-[11px] font-bold text-white sm:left-3 sm:top-3 sm:text-xs">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE
+                </div>
+              )}
+              {/* People count HUD badge */}
+              {running && people > 0 && (
+                <div className="absolute left-2 bottom-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-mono text-white backdrop-blur sm:left-3 sm:bottom-3 sm:text-xs">
+                  <Users className="h-3 w-3 text-emerald-400" />
+                  <span className="font-bold text-emerald-300">{people}</span>
+                  <span className="text-muted"> detected</span>
+                </div>
+              )}
+              <div className="absolute right-2 top-2 flex items-center gap-1.5 sm:right-3 sm:top-3">
+                <span className="rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-400 backdrop-blur sm:text-xs">
+                  {fps} FPS
+                </span>
+                <span className="rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-mono text-sky-300 backdrop-blur sm:text-xs">
+                  {Number.isFinite(latency) ? latency : 0}ms
+                </span>
+                <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-mono text-muted backdrop-blur sm:text-xs">
+                  {qualityLabel}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-3 sm:px-4">
+              <div className="flex flex-wrap gap-2">
+                {snapshot ? (
+                  <Button icon={Camera} variant="secondary" onClick={clearSnapshot}>
+                    Return to Camera
+                  </Button>
+                ) : !ready ? (
+                  <Button icon={Play} onClick={() => startCamera()} disabled={!engineReady}>
+                    Start Camera
+                  </Button>
+                ) : !running ? (
+                  <>
+                    <Button icon={Play} onClick={startInference}>
+                      Start Detection
+                    </Button>
+                    <Button icon={Square} variant="secondary" onClick={stopCamera}>
+                      Stop Camera
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button icon={Square} variant="danger" onClick={stopInference}>
+                      Stop Detection
+                    </Button>
+                    <Button icon={Square} variant="secondary" onClick={stopCamera}>
+                      Stop Camera
+                    </Button>
+                  </>
+                )}
+                {ready && (
+                  <Button
+                    variant="secondary"
+                    icon={SwitchCamera}
+                    onClick={switchCamera}
+                    disabled={switching}
+                  >
+                    Flip
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  icon={RotateCcw}
+                  onClick={resetTracking}
+                  disabled={!engineReady}
+                >
+                  Reset Tracking
+                </Button>
+              </div>
+              <label className="btn-secondary cursor-pointer">
+                <Upload className="h-4 w-4" />
+                Snapshot / Upload
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleSnapshot}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Camera picker — only useful when the device exposes more than one
+              camera (most phones do: front + rear). */}
+          {multipleCameras && (
+            <div className="mt-3 flex items-center gap-2">
+              <label className="text-xs text-muted" htmlFor="camera-select">
+                Camera
+              </label>
+              <select
+                id="camera-select"
+                className="input max-w-full flex-1 py-2 text-xs"
+                value={activeDevice || cameras[0]?.deviceId || ''}
+                onChange={(e) => selectCamera(e.target.value)}
+              >
+                {cameras.map((c, i) => (
+                  <option key={c.deviceId || i} value={c.deviceId}>
+                    {c.label || `Camera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {error && (
+            <p className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
+              {error}
+            </p>
+          )}
+        </div>
+
+        {/* Live stats */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Stat icon={Users} label="People Now" value={people} />
+            <Stat icon={Activity} label="Detections" value={detections.length} />
+            <Stat icon={Zap} label="FPS" value={fps} />
+            <Stat icon={Cpu} label="Latency" value={`${Number.isFinite(latency) ? latency : 0}ms`} />
+          </div>
+          {/* Current ByteTrack IDs */}
+          <div className="card flex items-center gap-3 p-3 sm:p-4">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald/10 text-emerald font-bold text-sm">
+              #
+            </span>
+            <div>
+              <p className="text-xs text-muted">Active Tracks</p>
+              <p className="font-mono text-lg font-bold text-ink">{activeTracks}</p>
+            </div>
+            <p className="ml-auto text-[10px] leading-tight text-muted max-w-[9rem] text-right">
+              IDs present in the latest frame
+            </p>
+          </div>
+          <div className="card p-4 sm:p-5">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-ink">
+              <Activity className="h-4 w-4 text-emerald" /> Live Class Mix
+            </h3>
+            {classCounts.length ? (
+              <div className="mt-3 space-y-2">
+                {classCounts.map(([name, count]) => (
+                  <div key={name} className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-xs text-ink">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ background: colorMap[name] || '#10B981' }}
+                      />
+                      {name}
+                    </span>
+                    <span className="font-mono text-sm text-light">{count}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">No detections yet. Start the camera and detection.</p>
+            )}
+          </div>
+
+          <div className="card border-emerald/20 bg-emerald/5 p-4 sm:p-5">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-light">
+              <ShieldCheck className="h-4 w-4" /> Privacy
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              Frames are processed locally by your Python backend and never leave your machine. ByteTrack
+              IDs are temporary and do not identify individual students.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Snapshot result overlay (painted onto the image when in snapshot mode) */}
+      {snapshot && snapshotResult && (
+        <div className="card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-ink">Snapshot Result</h3>
+            <Badge tone="green">
+              {snapshotResult.detections?.length || 0} detections ·{' '}
+              {snapshotResult.person_count ?? snapshotResult.detections?.length ?? 0} people
+            </Badge>
+          </div>
+          <div className="mt-3 -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <table className="data-table min-w-[420px]">
+              <thead>
+                <tr>
+                  <th>Track</th>
+                  <th>Behaviour</th>
+                  <th>Confidence</th>
+                  <th>BBox (x1,y1,x2,y2)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(snapshotResult.detections || []).map((d, i) => (
+                  <tr key={i}>
+                    <td className="font-mono">{d.track_id ?? '—'}</td>
+                    <td>
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ background: colorMap[d.class_name] || '#10B981' }}
+                        />
+                        {d.class_name}
+                      </span>
+                    </td>
+                    <td>{(d.confidence * 100).toFixed(1)}%</td>
+                    <td className="font-mono text-xs">
+                      {d.bbox.map((n) => Math.round(n)).join(', ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Decode any browser-readable image file and re-encode it as a JPEG blob.
+ *
+ * The browser can render formats the backend's OpenCV build cannot decode
+ * (notably WebP/AVIF), so normalising through a <canvas> guarantees the
+ * inference endpoint always receives bytes it understands. EXIF orientation
+ * is applied via createImageBitmap so the frame isn't rotated.
+ */
+async function fileToJpegBlob(file) {
+  let bitmap
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+  } catch {
+    throw new Error('That file could not be read as an image. Please use a JPG or PNG photo.')
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d').drawImage(bitmap, 0, 0)
+  bitmap.close?.()
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Could not prepare the image for detection.'))),
+      'image/jpeg',
+      0.92,
+    )
+  })
+}
+
+function Stat({ icon: Icon, label, value }) {
+  return (
+    <div className="card flex items-center gap-3 p-3 sm:p-4">
+      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-emerald">
+        <Icon className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-wider text-muted">{label}</p>
+        <p className="truncate text-base font-800 text-ink sm:text-lg">
+          {typeof value === 'number' ? formatNumber(value) : value}
+        </p>
+      </div>
+    </div>
+  )
+}

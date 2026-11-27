@@ -1,0 +1,19 @@
+{
+  "settings_version": "0.0.8",
+  "datasets_dir": "C:\\Users\\akash\\OneDrive\\Desktop\\akashakashmajor\\datasets",
+  "weights_dir": "weights",
+  "runs_dir": "runs",
+  "uuid": "c93c7337cb5d4515eabbebecc5b3b7c9de9ecda97833a8c48bb4a9ec97776c63",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "mlflow": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

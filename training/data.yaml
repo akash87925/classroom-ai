@@ -1,0 +1,13 @@
+path: C:/Users/akash/OneDrive/Desktop/akashakashmajor/classroom_behaviour_detection/dataset
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: Attentive
+  1: Watching Phone
+  2: Writing
+  3: Standing
+  4: Bowed Down
+  5: Sleeping
+  6: Talking
+  7: Reading

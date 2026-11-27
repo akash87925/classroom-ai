@@ -1,0 +1,23 @@
+# Core application dependencies for the Classroom Behaviour Detection project.
+#
+# PyTorch is installed automatically as a dependency of `ultralytics`.
+# For GPU training install the PyTorch build matching your CUDA version first,
+# following https://pytorch.org/get-started/locally/ , then install this file.
+
+ultralytics>=8.3.0
+opencv-python>=4.8.0
+streamlit>=1.37.0
+pandas>=2.0.0
+numpy>=1.24.0
+plotly>=5.18.0
+Pillow>=10.0.0
+PyYAML>=6.0
+lapx>=0.5.5
+streamlit-webrtc>=0.79.0
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0
+python-multipart>=0.0.9
+pydantic>=2.6.0
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+psycopg2-binary>=2.9.9

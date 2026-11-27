@@ -1,0 +1,110 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import toast from 'react-hot-toast'
+import { authApi, tokenStore } from '../services/api.js'
+
+const USER_KEY = 'cbd_user'
+const AuthContext = createContext(null)
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(USER_KEY) || 'null')
+    } catch {
+      return null
+    }
+  })
+  const [initializing, setInitializing] = useState(Boolean(tokenStore.get()))
+
+  const persistUser = useCallback((next) => {
+    setUser(next)
+    if (next) localStorage.setItem(USER_KEY, JSON.stringify(next))
+    else localStorage.removeItem(USER_KEY)
+  }, [])
+
+  // Validate an existing token on first load.
+  useEffect(() => {
+    let alive = true
+    if (!tokenStore.get()) {
+      setInitializing(false)
+      return
+    }
+    authApi
+      .me()
+      .then(({ data }) => alive && persistUser(data))
+      .catch(() => {
+        tokenStore.clear()
+        persistUser(null)
+      })
+      .finally(() => alive && setInitializing(false))
+    return () => {
+      alive = false
+    }
+  }, [persistUser])
+
+  // Force logout when the API reports an expired token.
+  useEffect(() => {
+    const handler = () => {
+      tokenStore.clear()
+      persistUser(null)
+    }
+    window.addEventListener('cbd:unauthorized', handler)
+    return () => window.removeEventListener('cbd:unauthorized', handler)
+  }, [persistUser])
+
+  const login = useCallback(
+    async (email, password) => {
+      const { data } = await authApi.login(email, password)
+      tokenStore.set(data.access_token)
+      persistUser(data.user)
+      return data.user
+    },
+    [persistUser],
+  )
+
+  const register = useCallback(
+    async (payload) => {
+      const { data } = await authApi.register(payload)
+      tokenStore.set(data.access_token)
+      persistUser(data.user)
+      return data.user
+    },
+    [persistUser],
+  )
+
+  const logout = useCallback(() => {
+    tokenStore.clear()
+    persistUser(null)
+    toast.success('Signed out.')
+  }, [persistUser])
+
+  const updateProfile = useCallback(
+    async (payload) => {
+      const { data } = await authApi.updateMe(payload)
+      persistUser(data)
+      return data
+    },
+    [persistUser],
+  )
+
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: Boolean(user),
+      initializing,
+      login,
+      register,
+      logout,
+      updateProfile,
+      refresh: () => authApi.me().then(({ data }) => persistUser(data)),
+    }),
+    [user, initializing, login, register, logout, updateProfile, persistUser],
+  )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider')
+  return ctx
+}

@@ -1,0 +1,16 @@
+# ByteTrack configuration for the Classroom Behaviour Detection project.
+#
+# Thresholds are aligned with ``config.PERSON_CONF_FLOOR`` so ByteTrack never
+# seeds a track from a detection the person filter would reject on its own.
+# ``track_buffer`` is deliberately short: the live camera runs at roughly
+# 3-4 FPS, so 30 frames (the Ultralytics default tuned for 30 FPS video) would
+# keep a departed person's track alive for ~10 seconds. 12 frames keeps IDs
+# stable across brief occlusions while stale IDs are dropped in about the same
+# time the detector's own ``TRACK_MAX_MISSES`` budget needs.
+tracker_type: bytetrack
+track_high_thresh: 0.35
+track_low_thresh: 0.10
+new_track_thresh: 0.35
+track_buffer: 12
+match_thresh: 0.80
+fuse_score: True

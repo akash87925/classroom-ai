@@ -1,0 +1,51 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: classroom_ai_db
+    restart: always
+    environment:
+      POSTGRES_DB: classroom_db
+      POSTGRES_USER: classroom_user
+      POSTGRES_PASSWORD: classroom_secure_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U classroom_user -d classroom_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: classroom_ai_backend
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://classroom_user:classroom_secure_password@db:5432/classroom_db
+      CBD_JWT_SECRET: "classroom_ai_jwt_secret_production_key_change_in_env"
+      CBD_CORS_ORIGINS: "*"
+      YOLO_CONFIG_DIR: /app
+    volumes:
+      - ./models:/app/models
+      - ./runs:/app/runs
+      - ./data:/app/data
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: classroom_ai_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:

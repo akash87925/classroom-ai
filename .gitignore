@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.env
+
+# SQLite
+database/*.db
+database/*.db-wal
+database/*.db-shm
+
+# Datasets & Large weights
+dataset/
+datasets/
+models/hf_candidate_best.pt
+models/yolo12m.pt
+yolo12m.pt
+*.mp4
+
+# Runs / Cache / Logs
+runs/
+*.log
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.*.local
+
+# Android builds
+frontend/android/.gradle/
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/local.properties
+*.apk
+*.aab
+
+# OS
+.DS_Store
+Thumbs.db

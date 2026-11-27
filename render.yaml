@@ -1,0 +1,38 @@
+services:
+  # ---------------------------------------------------------
+  # 1. FastAPI + YOLO Backend Service (Web Service)
+  # ---------------------------------------------------------
+  - type: web
+    name: classroom-ai-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile.backend
+    plan: standard
+    region: oregon
+    envVars:
+      - key: PORT
+        value: 8000
+      - key: CBD_JWT_SECRET
+        generateValue: true
+      - key: CBD_CORS_ORIGINS
+        value: "*"
+      - key: YOLO_CONFIG_DIR
+        value: /app
+
+  # ---------------------------------------------------------
+  # 2. React + PWA Frontend Service (Static Site)
+  # ---------------------------------------------------------
+  - type: web
+    name: classroom-ai-frontend
+    runtime: static
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: ./frontend/dist
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://classroom-ai-backend.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        value: /api

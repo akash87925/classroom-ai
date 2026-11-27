@@ -1,0 +1,59 @@
+# =============================================================================
+# Multi-Stage Dockerfile for Classroom AI Backend
+# Supports FastAPI REST API, Ultralytics YOLO, PyTorch CPU, OpenCV Headless
+# =============================================================================
+
+FROM python:3.10-slim as builder
+
+WORKDIR /app
+
+# Install build tools and system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libgl1 \
+    libglib2.0-0 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir opencv-python-headless && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Final runtime image
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install minimal runtime system libraries for OpenCV and PyTorch
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy python packages from builder
+COPY --from=builder /usr/local/lib/python3.10/site-packages /usr/local/lib/python3.10/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
+# Copy application source code
+COPY . /app
+
+# Ensure model directory and database directories exist
+RUN mkdir -p /app/database /app/models /app/runs
+
+# Environment variables
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    YOLO_CONFIG_DIR=/app \
+    PORT=8000
+
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD curl -f http://localhost:8000/api/system/health || exit 1
+
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
