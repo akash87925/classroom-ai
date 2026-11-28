@@ -6,7 +6,7 @@ services:
     name: classroom-ai-backend
     runtime: docker
     dockerfilePath: ./Dockerfile.backend
-    plan: standard
+    plan: free
     region: oregon
     envVars:
       - key: PORT

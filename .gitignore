@@ -42,3 +42,6 @@ frontend/android/local.properties
 # OS
 .DS_Store
 Thumbs.db
+
+.netlify/
+
