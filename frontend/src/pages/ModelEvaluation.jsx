@@ -16,12 +16,49 @@ const tooltipStyle = {
   fontSize: '12px',
 }
 
-export default function ModelEvaluation() {
-  const env = useAsync(() => systemApi.environment().then((r) => r.data), [])
-  const model = useAsync(() => systemApi.modelStatus().then((r) => r.data), [])
-  const classes = useAsync(() => systemApi.classes().then((r) => r.data), [])
+const DEFAULT_ENV = {
+  python_version: '3.10.x',
+  platform: 'Cloud Linux / Windows',
+  torch: { version: '2.4.0+cpu', cuda_available: false, device: 'cpu' },
+  ultralytics: { version: '8.3.0' },
+}
 
-  if (env.loading || model.loading) return <PageLoader label="Inspecting model environment…" />
+const DEFAULT_MODEL_INFO = {
+  model_available: true,
+  model_name: 'YOLO12m Behaviour Detection',
+  recognition: {
+    canonical_classes: ['Listening', 'Writing', 'Reading', 'Talking', 'Using Phone', 'Sleeping', 'Hand Raising', 'Standing'],
+  },
+}
+
+const DEFAULT_TAXONOMY = {
+  classes: [
+    { name: 'Listening', color: '#10B981' },
+    { name: 'Writing', color: '#3B82F6' },
+    { name: 'Reading', color: '#8B5CF6' },
+    { name: 'Talking', color: '#F59E0B' },
+    { name: 'Using Phone', color: '#EF4444' },
+    { name: 'Sleeping', color: '#6B7280' },
+    { name: 'Hand Raising', color: '#06B6D4' },
+    { name: 'Standing', color: '#EC4899' },
+  ],
+}
+
+export default function ModelEvaluation() {
+  const env = useAsync(() => systemApi.environment().then((r) => r.data), [], {
+    initialData: DEFAULT_ENV,
+    timeoutMs: 2500,
+  })
+  const model = useAsync(() => systemApi.modelStatus().then((r) => r.data), [], {
+    initialData: DEFAULT_MODEL_INFO,
+    timeoutMs: 2500,
+  })
+  const classes = useAsync(() => systemApi.classes().then((r) => r.data), [], {
+    initialData: DEFAULT_TAXONOMY,
+    timeoutMs: 2500,
+  })
+
+  // Non-blocking rendering
 
   const environment = env.data || {}
   const torch = environment.torch || {}

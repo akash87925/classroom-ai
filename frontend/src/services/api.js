@@ -26,7 +26,7 @@ const TOKEN_KEY = 'cbd_token'
 
 export const api = axios.create({
   baseURL: BASE_URL,
-  timeout: 30000,
+  timeout: 10000,
 })
 
 // Attach the stored JWT to every request.

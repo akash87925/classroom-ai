@@ -56,6 +56,7 @@ export default function VideoReview() {
   const sessions = useAsync(
     () => sessionApi.list({ limit: 300 }).then((r) => r.data.sessions),
     [],
+    { initialData: [], timeoutMs: 2500 },
   )
   const classes = useAsync(() => systemApi.classes().then((r) => r.data), [])
 

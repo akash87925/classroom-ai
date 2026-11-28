@@ -38,6 +38,7 @@ export default function Analytics() {
   const { data: sessionsData, loading: sessionsLoading } = useAsync(
     () => sessionApi.list({ limit: 200 }).then((r) => r.data.sessions),
     [],
+    { initialData: [], timeoutMs: 2500 },
   )
 
   useEffect(() => {
@@ -89,7 +90,7 @@ export default function Analytics() {
     return { list, overTimeClasses }
   }, [data])
 
-  if (sessionsLoading) return <PageLoader label="Loading sessions…" />
+  if (sessionsLoading && (!sessionsData || !sessionsData.length)) return <PageLoader label="Loading sessions…" />
 
   if (!sessionsData?.length) {
     return (
