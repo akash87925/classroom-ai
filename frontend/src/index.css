@@ -59,6 +59,33 @@
     scrollbar-color: #26382c transparent;
   }
 
+  /* Completely remove any Netlify badge, drawer, feedback widget, or HUD */
+  #netlify-badge,
+  .netlify-badge,
+  [id*="netlify"],
+  [class*="netlify-badge"],
+  [class*="netlify-drawer"],
+  [data-netlify-drawer],
+  [data-netlify-hud],
+  iframe[src*="netlify"],
+  iframe[id*="netlify"],
+  netlify-drawer,
+  a[href*="netlify.com"] {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transform: scale(0) !important;
+    width: 0 !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    max-width: 0 !important;
+    position: absolute !important;
+    left: -9999px !important;
+    top: -9999px !important;
+    z-index: -9999 !important;
+  }
+
   *::-webkit-scrollbar {
     width: 9px;
     height: 9px;

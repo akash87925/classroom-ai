@@ -139,7 +139,21 @@ export const inferenceApi = {
       timeout: 180000,
     })
   },
-  reset: () => api.post('/inference/reset'),
+  reset: async () => {
+    let lastError
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await api.post('/inference/reset', null, { timeout: 45000 })
+      } catch (error) {
+        lastError = error
+        const status = error?.status || error?.raw?.response?.status
+        const canRetry = status === 0 || [502, 503, 504].includes(status)
+        if (!canRetry || attempt === 1) throw error
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+    }
+    throw lastError
+  },
 }
 
 export default api

@@ -196,7 +196,9 @@ def _run_detection(
     with _pipeline_lock:
         detector, tracker = _ensure_pipeline()
 
-        if stream_id is not None and stream_id != _active_stream_id:
+        if _active_stream_id is None and stream_id is not None:
+            _active_stream_id = stream_id
+        elif stream_id is not None and stream_id != _active_stream_id:
             raise HTTPException(status_code=409, detail="This camera stream was reset or superseded.")
         if stream_id is None and _active_stream_id is not None:
             raise HTTPException(status_code=409, detail="A new camera stream must be started.")

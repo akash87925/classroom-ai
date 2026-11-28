@@ -3,6 +3,10 @@
   publish = "dist"
   command = "npm install && npm run build"
 
+# Disable the "Powered by Netlify" badge that Netlify injects into the page
+[template.environment]
+  hud_enabled = false
+
 [build.environment]
   NODE_VERSION = "18"
 

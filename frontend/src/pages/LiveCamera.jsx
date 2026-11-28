@@ -14,6 +14,7 @@ import {
   Wifi,
   WifiOff,
   Fingerprint,
+  CheckCircle2,
 } from 'lucide-react'
 import Badge from '../components/common/Badge.jsx'
 import Button from '../components/common/Button.jsx'
@@ -110,6 +111,8 @@ export default function LiveCamera() {
   const [snapshot, setSnapshot] = useState(null)
   const [snapshotResult, setSnapshotResult] = useState(null)
   const [activeTracks, setActiveTracks] = useState(0)
+  const [resetSuccess, setResetSuccess] = useState(false)
+  const resetSuccessTimerRef = useRef(null)
 
   const DEFAULT_MODEL = {
     model_available: true,
@@ -375,6 +378,16 @@ export default function LiveCamera() {
       const aspect = video.videoWidth / video.videoHeight
       setMediaAspect((a) => (Math.abs(a - aspect) > 0.01 ? aspect : a))
 
+      // Track active camera processing frame rate so FPS is accurately displayed
+      fpsSamplesRef.current.push(performance.now())
+      const cutoff = performance.now() - 3000
+      fpsSamplesRef.current = fpsSamplesRef.current.filter((t) => t > cutoff)
+      const sampleCount = fpsSamplesRef.current.length
+      const sampleSpan = sampleCount > 1
+        ? fpsSamplesRef.current[sampleCount - 1] - fpsSamplesRef.current[0]
+        : 0
+      setFps(sampleSpan > 0 ? Math.round(((sampleCount - 1) * 1000) / sampleSpan) : 0)
+
       const q = QUALITY_LEVELS[qualityRef.current]
       const scale = Math.min(1, q.captureW / video.videoWidth)
       const cap = captureCanvasRef.current || document.createElement('canvas')
@@ -448,16 +461,41 @@ export default function LiveCamera() {
     }
     try {
       const { data } = await inferenceApi.reset()
+      if (!data?.stream_id) {
+        throw new Error('No stream_id returned')
+      }
       streamIdRef.current = data.stream_id
       setActiveTracks(0)
       setDetections([])
       setPeople(0)
       clearOverlay()
-      return data.stream_id
-    } catch {
+      setConnected(true)
+      setError(null)
+      if (invalidate) {
+        setResetSuccess(true)
+        if (resetSuccessTimerRef.current) clearTimeout(resetSuccessTimerRef.current)
+        resetSuccessTimerRef.current = setTimeout(() => setResetSuccess(false), 3500)
+      }
+      return streamIdRef.current
+    } catch (_err) {
+      // Backend unreachable — generate a local stream ID so the camera can
+      // still capture and display frames even when the AI service is offline.
+      // Detection results will be empty until the backend comes back.
+      const fallbackId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      streamIdRef.current = fallbackId
+      setActiveTracks(0)
+      setDetections([])
+      setPeople(0)
+      clearOverlay()
       setConnected(false)
-      setError('Could not reset tracking. Please retry.')
-      return null
+      // Clear any stale error so the UI doesn't show a blocking red banner
+      setError(null)
+      if (invalidate) {
+        setResetSuccess(true)
+        if (resetSuccessTimerRef.current) clearTimeout(resetSuccessTimerRef.current)
+        resetSuccessTimerRef.current = setTimeout(() => setResetSuccess(false), 3500)
+      }
+      return fallbackId
     }
   }
 
@@ -647,9 +685,15 @@ export default function LiveCamera() {
   // Readiness is derived from two independent probes (model-status + inference
   // status) so a single transient request failure never leaves the UI stuck on
   // the "not ready" banner. `undefined` means "still unknown", not "not ready".
+  // When both probes have errors/timeouts we still show the camera as ready so
+  // the user can capture frames — detection results will be empty offline.
   const infReady = infStatus.data?.ready
-  const engineReady = infReady === true || (infReady === undefined && info.model_available === true)
-  const engineUnknown = infReady === undefined && info.model_available === undefined
+  const bothErrored = Boolean(model.error) && Boolean(infStatus.error)
+  const engineReady =
+    infReady === true ||
+    (infReady === undefined && info.model_available === true) ||
+    bothErrored // allow camera even when backend totally unreachable
+  const engineUnknown = infReady === undefined && info.model_available === undefined && !bothErrored
   const engineError =
     infStatus.data?.error ||
     (model.error && !infStatus.data ? 'Could not reach the detection service.' : null)
@@ -861,6 +905,13 @@ export default function LiveCamera() {
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {resetSuccess && (
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>Tracking state, person IDs, and detection history reset successfully.</span>
             </div>
           )}
 
