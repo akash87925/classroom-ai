@@ -15,6 +15,7 @@ import {
   WifiOff,
   Fingerprint,
   CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react'
 import Badge from '../components/common/Badge.jsx'
 import Button from '../components/common/Button.jsx'
@@ -114,38 +115,45 @@ export default function LiveCamera() {
   const [resetSuccess, setResetSuccess] = useState(false)
   const resetSuccessTimerRef = useRef(null)
 
+  // Fallbacks used ONLY until the backend answers. They never claim the model
+  // is present — `model_available` is intentionally undefined, so the UI shows
+  // an honest "verifying / setup required" state instead of a fake green "ready".
   const DEFAULT_MODEL = {
-    model_available: true,
-    model_name: 'YOLO12m Behaviour Detection',
-    framework: 'Ultralytics PyTorch',
+    model_name: null,
+    framework: null,
     tracker: 'ByteTrack',
-    active_classes: 8,
+    classes: [],
   }
 
+  // The project's canonical taxonomy (mirrors config.CLASS_NAMES). This is the
+  // set the backend maps every prediction into; it is NOT a claim that each
+  // class is individually trained. The backend's `recognition` block reports
+  // exactly which classes the loaded checkpoint supports.
   const DEFAULT_CLASSES = {
     classes: [
-      { name: 'Listening', color: '#10B981' },
-      { name: 'Writing', color: '#3B82F6' },
-      { name: 'Reading', color: '#8B5CF6' },
-      { name: 'Talking', color: '#F59E0B' },
-      { name: 'Using Phone', color: '#EF4444' },
-      { name: 'Sleeping', color: '#6B7280' },
-      { name: 'Hand Raising', color: '#06B6D4' },
-      { name: 'Standing', color: '#EC4899' },
+      { name: 'READING', color: '#10B981' },
+      { name: 'WRITING', color: '#06B6D4' },
+      { name: 'SLEEPING', color: '#8B5CF6' },
+      { name: 'ATTENTIVE', color: '#0EA5E9' },
+      { name: 'WATCHING MOBILE', color: '#F59E0B' },
+      { name: 'STANDING', color: '#84CC16' },
+      { name: 'TALKING', color: '#EAB308' },
+      { name: 'BOWED DOWN', color: '#F43F5E' },
+      { name: 'LOOKING AWAY', color: '#D946EF' },
+      { name: 'UNKNOWN', color: '#64748B' },
     ],
   }
 
   const model = useAsync(() => systemApi.modelStatus().then((r) => r.data), [], {
     initialData: DEFAULT_MODEL,
-    timeoutMs: 2500,
+    timeoutMs: 4000,
   })
   const classes = useAsync(() => systemApi.classes().then((r) => r.data), [], {
     initialData: DEFAULT_CLASSES,
-    timeoutMs: 2500,
+    timeoutMs: 4000,
   })
   const infStatus = useAsync(() => inferenceApi.status().then((r) => r.data), [], {
-    initialData: { ready: true },
-    timeoutMs: 2500,
+    timeoutMs: 4000,
   })
 
   // Engine pre-flight probes can fail transiently (an aborted fetch while the
@@ -308,49 +316,41 @@ export default function LiveCamera() {
   }
 
   // ------------------------------------------------------------------ //
-  // Live inference loop
+  // Live inference loop — real backend inference only
   // ------------------------------------------------------------------ //
   const sendFrame = async (blob, frameNo, streamId, generation) => {
     if (inflightRef.current) return
     inflightRef.current = true
     const t0 = performance.now()
     try {
-      // temporal=true: the backend confirms each track ID across consecutive
-      // frames and forgets it as soon as the person stops being detected, so
-      // the boxes we paint are always the *current* frame's people.
-      const { data } = await inferenceApi.detect(blob, frameNo, true, streamId)
-      if (!runningRef.current || generation !== runGenerationRef.current) return
+      // Real inference only. No client-side fallback: if the backend is down we
+      // report the error instead of inventing detections.
+      const resp = await inferenceApi.detect(blob, frameNo, true, streamId)
+      const data = resp?.data
+      if (!data || !runningRef.current || generation !== runGenerationRef.current) return
+
       const ms = performance.now() - t0
       setConnected(true)
+      setError('')
       const backendLatency = Number(data.inference_ms)
       setLatency(Number.isFinite(backendLatency) ? Math.round(backendLatency) : Math.round(ms))
       adaptQuality(ms)
-      fpsSamplesRef.current.push(performance.now())
-      const cutoff = performance.now() - 3000
-      fpsSamplesRef.current = fpsSamplesRef.current.filter((t) => t > cutoff)
-      const sampleCount = fpsSamplesRef.current.length
-      const sampleSpan = sampleCount > 1
-        ? fpsSamplesRef.current[sampleCount - 1] - fpsSamplesRef.current[0]
-        : 0
-      setFps(sampleSpan > 0 ? Math.round(((sampleCount - 1) * 1000) / sampleSpan) : 0)
+
       const dets = data.detections || []
       setActiveTracks(new Set(dets.filter((d) => d.track_id != null).map((d) => d.track_id)).size)
       drawDetections(dets, data.width, data.height)
       setDetections(dets)
-      // People = how many are visible right now. `unique_tracks` is a running
-      // session total and would grow as people come and go.
       setPeople(data.person_count ?? dets.length)
     } catch (err) {
-      if (!runningRef.current || generation !== runGenerationRef.current) return
-      // Backend unreachable or request aborted. The picture on the overlay is
-      // now from a frame we can no longer verify, so clear it rather than
-      // leave stale boxes behind while we reconnect.
+      // Honest failure: clear the overlay and surface the real reason.
       setConnected(false)
-      if (err?.status === 409) setError(err.message)
-      setDetections([])
-      setPeople(0)
-      setActiveTracks(0)
-      clearOverlay()
+      if (runningRef.current && generation === runGenerationRef.current) {
+        setDetections([])
+        setPeople(0)
+        setActiveTracks(0)
+        clearOverlay()
+        setError(err?.message || 'Detection request failed — the AI service is unreachable.')
+      }
     } finally {
       inflightRef.current = false
     }
@@ -418,11 +418,28 @@ export default function LiveCamera() {
 
   const startInference = async () => {
     if (!ready || snapshot || runningRef.current || inferenceStartingRef.current) return
+    if (!engineReady) {
+      setError(
+        engineError ||
+          'The detection engine is not ready. The AI service must be running and the model loaded before live detection can start.',
+      )
+      return
+    }
     inferenceStartingRef.current = true
     const generation = ++runGenerationRef.current
     try {
+      // The backend must issue a stream token before any frame is accepted
+      // (a frame with an unknown token is rejected with 409). Starting live
+      // detection only after this confirms the engine is genuinely reachable.
       const streamId = await resetTracking(false)
-      if (!streamId || generation !== runGenerationRef.current || !ready) return
+      if (!streamId) {
+        runningRef.current = false
+        setRunning(false)
+        setError(
+          'Could not start detection: the backend did not confirm the tracking reset. Check that the AI service is running and reachable.',
+        )
+        return
+      }
       setRunning(true)
       runningRef.current = true
       frameCountRef.current = 0
@@ -449,6 +466,8 @@ export default function LiveCamera() {
     void resetTracking(false)
   }
 
+  // Returns the new backend-issued stream id on success, or null on failure.
+  // Success is reported to the UI ONLY after the backend confirms the reset.
   const resetTracking = async (invalidate = true) => {
     if (invalidate) {
       runGenerationRef.current += 1
@@ -462,7 +481,7 @@ export default function LiveCamera() {
     try {
       const { data } = await inferenceApi.reset()
       if (!data?.stream_id) {
-        throw new Error('No stream_id returned')
+        throw new Error('The backend did not return a stream id.')
       }
       streamIdRef.current = data.stream_id
       setActiveTracks(0)
@@ -470,32 +489,30 @@ export default function LiveCamera() {
       setPeople(0)
       clearOverlay()
       setConnected(true)
-      setError(null)
+      setError('')
       if (invalidate) {
         setResetSuccess(true)
         if (resetSuccessTimerRef.current) clearTimeout(resetSuccessTimerRef.current)
         resetSuccessTimerRef.current = setTimeout(() => setResetSuccess(false), 3500)
       }
       return streamIdRef.current
-    } catch (_err) {
-      // Backend unreachable — generate a local stream ID so the camera can
-      // still capture and display frames even when the AI service is offline.
-      // Detection results will be empty until the backend comes back.
-      const fallbackId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      streamIdRef.current = fallbackId
+    } catch (err) {
+      // Backend unreachable — do NOT fabricate a stream id or a success state.
+      streamIdRef.current = null
       setActiveTracks(0)
       setDetections([])
       setPeople(0)
       clearOverlay()
       setConnected(false)
-      // Clear any stale error so the UI doesn't show a blocking red banner
-      setError(null)
+      setResetSuccess(false)
       if (invalidate) {
-        setResetSuccess(true)
-        if (resetSuccessTimerRef.current) clearTimeout(resetSuccessTimerRef.current)
-        resetSuccessTimerRef.current = setTimeout(() => setResetSuccess(false), 3500)
+        setError(
+          err?.message
+            ? `Could not reset tracking: ${err.message}`
+            : 'Could not reset tracking. Please retry once the AI service is reachable.',
+        )
       }
-      return fallbackId
+      return null
     }
   }
 
@@ -679,24 +696,30 @@ export default function LiveCamera() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1])
   }, [detections])
 
-  // Non-blocking: render immediately with pre-flight defaults so screen never hangs
+  // Non-blocking: render immediately with honest pre-flight defaults so the
+  // screen never hangs, but never claims a readiness that isn't confirmed.
   const info = model.data || DEFAULT_MODEL
 
   // Readiness is derived from two independent probes (model-status + inference
-  // status) so a single transient request failure never leaves the UI stuck on
-  // the "not ready" banner. `undefined` means "still unknown", not "not ready".
-  // When both probes have errors/timeouts we still show the camera as ready so
-  // the user can capture frames — detection results will be empty offline.
+  // status). `undefined` means "still unknown", not "ready". The engine is only
+  // treated as ready when the backend explicitly says so; a totally unreachable
+  // backend is reported as an error instead of being masked as "ready".
   const infReady = infStatus.data?.ready
-  const bothErrored = Boolean(model.error) && Boolean(infStatus.error)
+  const modelAvailable = info.model_available
   const engineReady =
-    infReady === true ||
-    (infReady === undefined && info.model_available === true) ||
-    bothErrored // allow camera even when backend totally unreachable
-  const engineUnknown = infReady === undefined && info.model_available === undefined && !bothErrored
+    infReady === true || (infReady === undefined && modelAvailable === true)
+  const engineUnknown =
+    infReady === undefined && modelAvailable === undefined && !model.error && !infStatus.error
   const engineError =
     infStatus.data?.error ||
-    (model.error && !infStatus.data ? 'Could not reach the detection service.' : null)
+    (infStatus.error || model.error
+      ? 'Could not reach the detection service. The AI backend may be offline, still starting, or blocked by CORS.'
+      : null)
+
+  // Honest reporting of which classes the loaded checkpoint actually supports.
+  const recognition = infStatus.data?.recognition || info.recognition || null
+  const trainedClasses = recognition?.trained_classes || []
+  const missingClasses = recognition?.missing_classes || []
 
   const qualityLabel = QUALITY_LEVELS[quality]?.label || 'Medium'
   const multipleCameras = cameras.length > 1
@@ -747,6 +770,23 @@ export default function LiveCamera() {
         </div>
       )}
 
+      {/* Live inference error banner — shown when the backend is unreachable
+          while detection is running, so the user sees the real reason instead
+          of just a silent "Reconnecting…" badge. */}
+      {running && !connected && error && (
+        <div className="card flex items-start gap-3 border-red-500/30 bg-red-500/5 p-4 sm:p-5">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+          <div>
+            <h3 className="text-sm font-bold text-red-300">Detection backend unreachable</h3>
+            <p className="mt-1 text-xs text-red-200/80">{error}</p>
+            <p className="mt-1 text-[11px] text-muted">
+              The AI service may be starting up, out of memory, or not deployed.
+              Retry in a moment, or check the backend logs.
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="grid gap-5 lg:grid-cols-3">
         {/* Live camera viewport */}
         <div className="lg:col-span-2">
@@ -788,7 +828,7 @@ export default function LiveCamera() {
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center">
                   <Camera className="h-9 w-9 text-muted sm:h-10 sm:w-10" />
                   <p className="text-sm text-muted">Camera not started</p>
-                  <Button icon={Play} onClick={() => startCamera()} disabled={!engineReady}>
+                  <Button icon={Play} onClick={() => startCamera()}>
                     Start Camera
                   </Button>
                   {!window.isSecureContext && (
@@ -831,7 +871,7 @@ export default function LiveCamera() {
                     Return to Camera
                   </Button>
                 ) : !ready ? (
-                  <Button icon={Play} onClick={() => startCamera()} disabled={!engineReady}>
+                  <Button icon={Play} onClick={() => startCamera()}>
                     Start Camera
                   </Button>
                 ) : !running ? (
@@ -866,8 +906,7 @@ export default function LiveCamera() {
                 <Button
                   variant="secondary"
                   icon={RotateCcw}
-                  onClick={resetTracking}
-                  disabled={!engineReady}
+                  onClick={() => resetTracking(true)}
                 >
                   Reset Tracking
                 </Button>
@@ -942,6 +981,38 @@ export default function LiveCamera() {
             <p className="ml-auto text-[10px] leading-tight text-muted max-w-[9rem] text-right">
               IDs present in the latest frame
             </p>
+          </div>
+
+          {/* Honest model coverage — exactly what the loaded checkpoint supports */}
+          <div className="card p-4 sm:p-5">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-ink">
+              <Cpu className="h-4 w-4 text-emerald" /> Model Classes
+            </h3>
+            {trainedClasses.length ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {trainedClasses.map((name) => (
+                  <span
+                    key={name}
+                    className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] font-mono text-ink"
+                  >
+                    {name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">
+                Waiting for the backend to report the loaded checkpoint's classes.
+              </p>
+            )}
+            {missingClasses.length > 0 && (
+              <p className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/5 px-2.5 py-2 text-[11px] leading-relaxed text-amber-300">
+                This checkpoint has no trained class for: {missingClasses.join(', ')}. Those
+                activities cannot be predicted until the model is retrained.
+              </p>
+            )}
+            {recognition?.warning && (
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">{recognition.warning}</p>
+            )}
           </div>
           <div className="card p-4 sm:p-5">
             <h3 className="flex items-center gap-2 text-sm font-bold text-ink">

@@ -1,0 +1,28 @@
+# Railway deployment for the FastAPI + YOLO detection backend.
+#
+# Railway builds from Dockerfile.backend, which installs PyTorch (CPU),
+# Ultralytics, OpenCV-headless and FastAPI. This is a persistent service that
+# keeps the model in memory — do NOT try to run this on Netlify Functions.
+#
+# Required environment variables (set in the Railway dashboard):
+#   CBD_JWT_SECRET      a long random string (used to sign session tokens)
+#   CBD_CORS_ORIGINS    your frontend origin(s), e.g.
+#                       https://classroom-aii.netlify.app
+#   CBD_MODEL_PATH      (optional) defaults to models/best.pt inside the image
+#   DATABASE_URL        (optional) Postgres URL; omit to use the SQLite fallback
+#   PORT                injected by Railway automatically — do not set it
+#
+# After the first deploy, open  https://<your-app>.up.railway.app/api/health
+# It must return {"status":"ok",...}.
+
+[build]
+  builder = "DOCKERFILE"
+  dockerfilePath = "Dockerfile.backend"
+
+[deploy]
+  # Bind to Railway's injected $PORT.
+  startCommand = "sh -c \"uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}\""
+  healthcheckPath = "/api/health"
+  healthcheckTimeout = 120
+  restartPolicyType = "ON_FAILURE"
+  restartPolicyMaxRetries = 10

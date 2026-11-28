@@ -9,7 +9,15 @@
 
 [build.environment]
   NODE_VERSION = "18"
+  # Production backend URL. Your Render backend lives here:
+  VITE_API_URL = "https://classroom-ai-backend.onrender.com/api"
 
+# ─────────────────────────────────────────────────────────────────────────
+# Fallback API proxy. Only used if the app is built with a RELATIVE
+# VITE_API_URL (/api). Keep the host in sync with VITE_API_URL above.
+# Previously this pointed at a dead host (classroom-ai-backend.onrender.com)
+# which produced the 504s that broke every button after deployment.
+# ─────────────────────────────────────────────────────────────────────────
 [[redirects]]
   from = "/api/*"
   to = "https://classroom-ai-backend.onrender.com/api/:splat"

@@ -55,6 +55,16 @@ PRETRAINED_MODEL_NAME = os.getenv("CBD_PRETRAINED_MODEL", "yolo12m.pt")
 # to the geometry-only rules.
 POSE_MODEL_NAME = os.getenv("CBD_POSE_MODEL", "yolo11n-pose.pt")
 
+# Lightweight deployment mode. On hosts with limited RAM (e.g. Render free
+# tier, 512 MB) loading YOLO12m + yolo11n-pose + the custom model at once
+# causes an out-of-memory kill. Set these to "1" / "true" to skip the heavy
+# auxiliary models and run inference on the custom behaviour model only. The
+# custom model detects persons and their activity class directly, so the core
+# behaviour-recognition feature still works — just without object-interaction
+# (phone/book/laptop) and posture-kinematics refinements.
+DISABLE_COCO_MODEL = os.getenv("CBD_DISABLE_COCO", "").lower() in ("1", "true", "yes")
+DISABLE_POSE_MODEL = os.getenv("CBD_DISABLE_POSE", "").lower() in ("1", "true", "yes")
+
 
 # --------------------------------------------------------------------------- #
 # Behaviour classes — the 10 target behaviours required for classroom recognition.

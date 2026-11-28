@@ -1,0 +1,58 @@
+# ---------------------------------------------------------------------------
+# Build context exclusions for the backend image.
+# The backend image only needs: config.py, backend/, detection/, database/,
+# dashboard/, models/ (weights), and the requirements files.
+# ---------------------------------------------------------------------------
+
+# Version control / editors
+.git
+.gitignore
+.github
+.idea
+.vscode
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Node / frontend build artefacts (rebuilt inside the image / by Netlify).
+# NOTE: frontend/ itself is NOT excluded because Dockerfile.frontend builds
+# from this same root context.
+frontend/node_modules/
+frontend/dist/
+frontend/android/
+frontend/ios/
+node_modules/
+**/node_modules/
+
+# Training data and outputs (very large, not needed at runtime)
+datasets/
+runs/
+outputs/
+dataset/
+logs/
+
+# Local databases (a fresh one is created inside the container)
+*.db
+*.db-wal
+*.db-shm
+database/*.db
+
+# Secrets / local env (never bake these into an image)
+.env
+.env.local
+.env.*.local
+
+# Docs and misc
+*.md
+.streamlit/
+Ultralytics/
+assets/*.jpg
+assets/*.png
+build_apk.bat

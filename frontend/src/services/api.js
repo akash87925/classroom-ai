@@ -43,10 +43,6 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error?.response?.status
-    const detail =
-      error?.response?.data?.detail ||
-      error?.message ||
-      'Something went wrong. Please try again.'
 
     if (status === 401) {
       // Token expired / invalid — clear session so the UI can redirect to login.
@@ -56,6 +52,26 @@ api.interceptors.response.use(
         window.dispatchEvent(new CustomEvent('cbd:unauthorized'))
       }
     }
+
+    // Network-level failure (no HTTP response at all): the backend is offline,
+    // unreachable, or the request was blocked by CORS / the network. Surface an
+    // actionable message instead of a generic "something went wrong".
+    if (!error?.response) {
+      const isTimeout =
+        error?.code === 'ECONNABORTED' || /timeout/i.test(error?.message || '')
+      return Promise.reject({
+        status: 0,
+        message: isTimeout
+          ? 'The AI service did not respond in time. It may still be starting up — please retry in a moment.'
+          : 'Cannot reach the AI service. The backend may be offline or not accepting requests from this site (CORS/URL misconfiguration).',
+        raw: error,
+      })
+    }
+
+    const detail =
+      error?.response?.data?.detail ||
+      error?.message ||
+      'Something went wrong. Please try again.'
 
     return Promise.reject({
       status: status || 0,

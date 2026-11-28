@@ -1,0 +1,45 @@
+# Fly.io deployment for the FastAPI + YOLO detection backend.
+#
+#   fly launch --no-deploy        (once, to create the app)
+#   fly secrets set CBD_JWT_SECRET="<long-random-string>" \
+#                   CBD_CORS_ORIGINS="https://classroom-aii.netlify.app"
+#   fly deploy
+#
+# Then:  curl https://<app>.fly.dev/api/health   -> {"status":"ok",...}
+#
+# This service needs real RAM (the model is kept loaded) so it must NOT be
+# deployed to a frontend-only host.
+
+app = "classroom-ai-backend"
+primary_region = "sin"   # change to the region closest to your users
+
+[build]
+  dockerfile = "Dockerfile.backend"
+
+[env]
+  YOLO_CONFIG_DIR = "/app"
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Keep one machine warm so the first live frame is not a cold start.
+  min_machines_running = 1
+  auto_start_machines = true
+  auto_stop_machines = "suspend"
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 40
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "10s"
+  grace_period = "90s"
+  method = "GET"
+  path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"

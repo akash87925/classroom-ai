@@ -258,8 +258,19 @@ class BehaviourDetector:
         )
         self.supports_behaviour_model = behaviour_utils.supports_behaviour_classes(self.names)
         self.mode = "custom_behaviour" if self.supports_behaviour_model else "person_only"
-        self._load_coco_model()
-        self._load_pose_model()
+        # Lightweight mode: skip the heavy auxiliary models on RAM-constrained
+        # hosts (Render free tier, small Fly/Railway machines). The custom
+        # behaviour model still detects persons + their activity directly.
+        if not config.DISABLE_COCO_MODEL:
+            self._load_coco_model()
+        else:
+            self.coco_model = None
+            logger.info("COCO model disabled by CBD_DISABLE_COCO — using custom model only.")
+        if not config.DISABLE_POSE_MODEL:
+            self._load_pose_model()
+        else:
+            self.pose_model = None
+            logger.info("Pose model disabled by CBD_DISABLE_POSE — posture kinematics unavailable.")
         return self
 
     def _load_coco_model(self) -> None:

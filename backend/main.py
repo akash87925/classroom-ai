@@ -37,7 +37,8 @@ from database import db  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("backend.main")
 
-# Comma-separated list of allowed origins for the React dev server / mobile app.
+# Comma-separated list of allowed origins for the React dev server, the mobile
+# app, and the deployed frontend. Override with CBD_CORS_ORIGINS in production.
 _default_origins = (
     "http://localhost:5173,"
     "http://127.0.0.1:5173,"
@@ -46,10 +47,33 @@ _default_origins = (
     "capacitor://localhost,"
     "ionic://localhost,"
     "http://localhost,"
-    "https://localhost"
+    "https://localhost,"
+    "https://classroom-aii.netlify.app"
 )
 _env_origins = os.getenv("CBD_CORS_ORIGINS", _default_origins)
-_static_origins = [o.strip() for o in _env_origins.split(",") if o.strip()]
+_origins = [o.strip() for o in _env_origins.split(",") if o.strip()]
+_allow_all_origins = "*" in _origins
+if _allow_all_origins:
+    # A wildcard origin cannot be combined with credentials — the browser
+    # rejects "Access-Control-Allow-Origin: *" + credentials. Bearer tokens in
+    # the Authorization header do not require credentials, so wildcard mode
+    # simply disables credential sharing (see below).
+    _origins = []
+elif not _origins:
+    _origins = [o.strip() for o in _default_origins.split(",") if o.strip()]
+
+# Loopback / private-LAN regex so the Vite dev server (any port) and a phone or
+# tablet on the same Wi-Fi can reach the API. There is deliberately NO catch-all
+# branch here: a wildcard regex combined with allow_credentials=True is refused
+# by browsers and was the deployment failure mode.
+_lan_origin_regex = (
+    r"^https?://("
+    r"localhost|127\.0\.0\.1"
+    r"|10(?:\.\d{1,3}){3}"
+    r"|192\.168(?:\.\d{1,3}){2}"
+    r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
+    r")(:\d+)?$"
+)
 
 app = FastAPI(
     title=f"{config.APP_TITLE} API",
@@ -57,24 +81,11 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# allow_origin_regex lets the Vite dev server run on any localhost port
-# (5173, 5174, 5175, ...) without CORS friction. The private-LAN ranges are
-# included so a phone/tablet on the same Wi-Fi can open the React app at
-# http://<your-computer-ip>:5173 and still reach this API (mobile camera test).
-# Also supports public cloud domains via wildcard regex when deployed.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_static_origins if "*" not in _static_origins else ["*"],
-    allow_origin_regex=(
-        r"^https?://("
-        r"localhost|127\.0\.0\.1"
-        r"|10(?:\.\d{1,3}){3}"
-        r"|192\.168(?:\.\d{1,3}){2}"
-        r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
-        r"|.*"
-        r")(:\d+)?$"
-    ),
-    allow_credentials=True,
+    allow_origins=["*"] if _allow_all_origins else _origins,
+    allow_origin_regex=None if _allow_all_origins else _lan_origin_regex,
+    allow_credentials=not _allow_all_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

@@ -1,6 +1,14 @@
 services:
   # ---------------------------------------------------------
   # 1. FastAPI + YOLO Backend Service (Web Service)
+  #
+  # Lightweight mode (CBD_DISABLE_COCO=1, CBD_DISABLE_POSE=1)
+  # keeps memory under the 512 MB free-tier limit by skipping
+  # the YOLO12m and yolo11n-pose auxiliary models. The custom
+  # behaviour model (best.pt) still detects persons + activity
+  # directly. For full posture/object-fusion accuracy, upgrade
+  # to the starter (1 GB) or pro (2 GB) plan and remove the
+  # two DISABLE flags.
   # ---------------------------------------------------------
   - type: web
     name: classroom-ai-backend
@@ -8,15 +16,21 @@ services:
     dockerfilePath: ./Dockerfile.backend
     plan: free
     region: oregon
+    healthCheckPath: /api/health
     envVars:
       - key: PORT
         value: 8000
       - key: CBD_JWT_SECRET
         generateValue: true
       - key: CBD_CORS_ORIGINS
-        value: "*"
+        value: "https://classroom-aii.netlify.app"
       - key: YOLO_CONFIG_DIR
         value: /app
+      # Lightweight mode — keep on the free tier.
+      - key: CBD_DISABLE_COCO
+        value: "1"
+      - key: CBD_DISABLE_POSE
+        value: "1"
 
   # ---------------------------------------------------------
   # 2. React + PWA Frontend Service (Static Site)
