@@ -60,6 +60,11 @@
   }
 
   /* Completely remove any Netlify badge, drawer, feedback widget, or HUD */
+  #nl-badge-frame,
+  #nl-badge,
+  iframe#nl-badge-frame,
+  [id*="nl-badge"],
+  [class*="nl-badge"],
   #netlify-badge,
   .netlify-badge,
   [id*="netlify"],
@@ -80,10 +85,10 @@
     height: 0 !important;
     max-height: 0 !important;
     max-width: 0 !important;
-    position: absolute !important;
-    left: -9999px !important;
-    top: -9999px !important;
-    z-index: -9999 !important;
+    position: fixed !important;
+    left: -99999px !important;
+    top: -99999px !important;
+    z-index: -99999 !important;
   }
 
   *::-webkit-scrollbar {

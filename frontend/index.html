@@ -23,6 +23,32 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <style id="purge-netlify-badge">
+      #nl-badge-frame,
+      #nl-badge,
+      iframe#nl-badge-frame,
+      [id*="nl-badge"],
+      [class*="nl-badge"],
+      iframe[src*="netlify"],
+      iframe[id*="netlify"],
+      div:has(> #nl-badge-frame),
+      div:has(> [id*="nl-badge"]) {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        max-width: 0 !important;
+        max-height: 0 !important;
+        position: fixed !important;
+        left: -99999px !important;
+        top: -99999px !important;
+        z-index: -99999 !important;
+        transform: scale(0) !important;
+        clip: rect(0, 0, 0, 0) !important;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
@@ -32,6 +58,10 @@
       (function() {
         function removeNetlifyElements() {
           var selectors = [
+            '#nl-badge-frame',
+            '#nl-badge',
+            '[id*="nl-badge"]',
+            '[class*="nl-badge"]',
             'iframe[src*="netlify"]',
             'iframe[id*="netlify"]',
             '[id*="netlify"]',
@@ -46,6 +76,8 @@
             for (var j = 0; j < els.length; j++) {
               els[j].style.setProperty('display', 'none', 'important');
               els[j].style.setProperty('visibility', 'hidden', 'important');
+              els[j].style.setProperty('opacity', '0', 'important');
+              els[j].style.setProperty('pointer-events', 'none', 'important');
               try { els[j].remove(); } catch (_) {}
             }
           }
@@ -69,6 +101,7 @@
         }
         window.addEventListener('DOMContentLoaded', removeNetlifyElements);
         window.addEventListener('load', removeNetlifyElements);
+        setInterval(removeNetlifyElements, 500);
       })();
 
       if ('serviceWorker' in navigator && !window.location.host.includes('localhost:5173')) {
