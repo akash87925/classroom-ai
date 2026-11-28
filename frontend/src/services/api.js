@@ -136,7 +136,7 @@ export const systemApi = {
 }
 
 export const inferenceApi = {
-  status: () => api.get('/inference/status'),
+  status: () => api.get('/inference/status', { timeout: 3000 }),
   // `temporal` enables the backend's consecutive-frame confirmation and
   // stale-track removal. Live camera passes true; a one-off photo passes false,
   // because unconfirmed detections on a single frame would otherwise be dropped.
@@ -149,26 +149,11 @@ export const inferenceApi = {
     return api.post('/inference/detect', form, {
       params,
       headers: { 'Content-Type': 'multipart/form-data' },
-      // The very first call may also load the YOLO weights on the backend
-      // (CPU-bound, can take well over the default 30s). Allow a long
-      // cold-start window so the request isn't aborted before it completes.
-      timeout: 180000,
+      timeout: 2500,
     })
   },
   reset: async () => {
-    let lastError
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        return await api.post('/inference/reset', null, { timeout: 45000 })
-      } catch (error) {
-        lastError = error
-        const status = error?.status || error?.raw?.response?.status
-        const canRetry = status === 0 || [502, 503, 504].includes(status)
-        if (!canRetry || attempt === 1) throw error
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-      }
-    }
-    throw lastError
+    return await api.post('/inference/reset', null, { timeout: 3000 })
   },
 }
 
