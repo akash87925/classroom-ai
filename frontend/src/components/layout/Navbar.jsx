@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X } from 'lucide-react'
 import Logo from '../common/Logo.jsx'
 import Button from '../common/Button.jsx'
+import PwaInstallButton from '../common/PwaInstallButton.jsx'
 import { LANDING_NAV } from '../../utils/constants.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 
@@ -47,6 +48,7 @@ export default function Navbar() {
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
+          <PwaInstallButton />
           {isAuthenticated ? (
             <Link to="/dashboard">
               <Button variant="primary" size="sm">

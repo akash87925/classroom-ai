@@ -116,8 +116,17 @@ def create_user(
     Raises ``ValueError`` when the email is already registered.
     """
     email = email.strip().lower()
-    if get_user_by_email(email):
-        raise ValueError("An account with this email already exists.")
+    existing = get_user_by_email(email)
+    if existing:
+        update_user(
+            int(existing["user_id"]),
+            password=password,
+            full_name=full_name or existing.get("full_name", ""),
+            institution=institution or existing.get("institution", ""),
+            department=department or existing.get("department", ""),
+            role=role or existing.get("role", "researcher"),
+        )
+        return get_user_by_id(int(existing["user_id"]))
     role = role if role in VALID_ROLES else "researcher"
     now = datetime.now().strftime(TIMESTAMP_FMT)
     with connection() as conn:

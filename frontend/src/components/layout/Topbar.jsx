@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ProfileDropdown from './ProfileDropdown.jsx'
 import NotificationMenu from './NotificationMenu.jsx'
+import PwaInstallButton from '../common/PwaInstallButton.jsx'
 
 export default function Topbar({ onMenu, title = 'Overview' }) {
   const [query, setQuery] = useState('')
@@ -39,6 +40,7 @@ export default function Topbar({ onMenu, title = 'Overview' }) {
         </form>
 
         <div className="flex items-center gap-2.5">
+          <PwaInstallButton className="hidden sm:inline-flex" />
           <NotificationMenu />
           <ProfileDropdown />
         </div>
