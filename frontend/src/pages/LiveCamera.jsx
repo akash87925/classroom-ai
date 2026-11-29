@@ -95,6 +95,7 @@ export default function LiveCamera() {
   const deviceIdRef = useRef(null)
   const tickRef = useRef(null)
   const localEngineRef = useRef(new LocalVisionEngine())
+  const [mlEngineReady, setMlEngineReady] = useState(false)
 
   const [running, setRunning] = useState(false)
   const [ready, setReady] = useState(false)
@@ -341,6 +342,17 @@ export default function LiveCamera() {
 
       const dets = localData.detections || []
       const personCount = localData.person_count ?? dets.length
+
+      // Update ML engine ready state from the engine object
+      if (localEngineRef.current.ready && !mlEngineReady) {
+        setMlEngineReady(true)
+      }
+
+      // If models still loading, skip this frame quietly
+      if (localData._loading) {
+        inflightRef.current = false
+        return
+      }
 
       setConnected(true)
       setError('')
@@ -709,7 +721,7 @@ export default function LiveCamera() {
   // backend is reported as an error instead of being masked as "ready".
   const infReady = infStatus.data?.ready
   const modelAvailable = info.model_available
-  const engineReady = true
+  const engineReady = mlEngineReady
   const engineUnknown = false
   const engineError = null
 
@@ -730,8 +742,8 @@ export default function LiveCamera() {
         <div className="min-w-0">
           <h2 className="text-lg font-800 text-ink sm:text-xl">Live Camera Vision</h2>
           <p className="mt-1 text-xs text-muted sm:text-sm">
-            Real-time individual student tracking and behaviour recognition powered by YOLO12m,
-            ByteTrack, posture kinematics, and multimodal action fusion.
+            Real-time individual student tracking and behaviour recognition powered by TensorFlow.js
+            COCO-SSD, MoveNet pose estimation, ByteTrack, and multimodal action fusion.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -744,8 +756,8 @@ export default function LiveCamera() {
               <Wifi className="h-3.5 w-3.5" /> Edge Vision
             </Badge>
           )}
-          <Badge tone="green" pulse>
-            Engine Ready
+          <Badge tone={engineReady ? 'green' : 'amber'} pulse={!engineReady}>
+            {engineReady ? 'Engine Ready' : 'Loading ML…'}
           </Badge>
         </div>
       </div>
