@@ -190,12 +190,12 @@ export class LocalVisionEngine {
 
     // Unbiased evidence-based logit initialization
     const logits = {
-      'Attentive':    1.2,
-      'Listening':    1.0,
-      'Using Phone':  -0.5,
+      'Attentive':    0.5,
+      'Listening':    0.5,
+      'Using Phone':  -4.0,
       'Reading':      0.0,
       'Writing':      0.0,
-      'Hand Raising': -2.0,
+      'Hand Raising': -4.0,
       'Standing':     -15.0, // Strictly penalized for upper-body portraits / desk views
       'Talking':      0.0,
       'Sleeping':     -1.0,
@@ -207,6 +207,7 @@ export class LocalVisionEngine {
       isStanding: false,
       phoneNearby: false,
       oneHandAtFace: false,
+      isRestingOnArm: false,
       headPitch: 'upright',
       torsoPitch: 'sitting',
     }
@@ -218,33 +219,33 @@ export class LocalVisionEngine {
     let bookScore = 0
 
     for (const obj of associatedObjects) {
-      if (['cell phone', 'remote', 'electronic device', 'phone'].includes(obj.class)) {
+      if (['cell phone', 'remote'].includes(obj.class) && obj.score >= 0.12) {
         hasPhone = true
         phoneScore = Math.max(phoneScore, obj.score)
-      } else if (obj.class === 'book') {
+      } else if (obj.class === 'book' && obj.score >= 0.15) {
         hasBook = true
         bookScore = Math.max(bookScore, obj.score)
       }
     }
 
-    // Temporal accumulator for phone stability (smooths over brief occlusions)
-    const recentPhones = (this.phoneHistory.get(trackId) || 0) + (hasPhone ? 2.5 : -0.25)
+    // Temporal accumulator for phone stability (requires real phone detections)
+    const recentPhones = (this.phoneHistory.get(trackId) || 0) + (hasPhone ? 2.5 : -0.4)
     const clampedPhoneHistory = Math.max(0, Math.min(10, recentPhones))
     this.phoneHistory.set(trackId, clampedPhoneHistory)
 
-    if (hasPhone || clampedPhoneHistory >= 2.0) {
+    // ONLY trigger Using Phone if an actual phone object is detected
+    if (hasPhone || clampedPhoneHistory >= 3.0) {
       poseInfo.phoneNearby = true
-      // Decisive phone detection: strong boost ensures 85%+ confidence
-      const boost = 8.0 + (phoneScore * 3.5) + (clampedPhoneHistory > 3 ? 2.0 : 0)
+      const boost = 9.0 + (phoneScore * 3.5)
       logits['Using Phone'] += boost
       logits['Attentive'] -= 6.0
       logits['Listening'] -= 6.0
       logits['Standing'] -= 10.0
-      logits['Writing'] -= 3.0
+      logits['Writing'] -= 4.0
     }
 
     if (hasBook) {
-      logits['Reading'] += 6.5 + (bookScore * 2.5)
+      logits['Reading'] += 7.0 + (bookScore * 2.5)
       logits['Writing'] += 1.5
       logits['Attentive'] -= 3.0
       logits['Listening'] -= 3.0
@@ -283,64 +284,85 @@ export class LocalVisionEngine {
         ? Math.abs(lShoulder.x - rShoulder.x)
         : bw * 0.45
 
-      // ── A. HAND RAISING ───────────────────────────────────────────────────
-      // Hand clearly raised high above eyes / head
-      const leftHandUp = lWrist && lWrist.y < headPoint.y - (vh * 0.03)
-      const rightHandUp = rWrist && rWrist.y < headPoint.y - (vh * 0.03)
-
-      if (leftHandUp || rightHandUp) {
-        poseInfo.handRaised = true
-        logits['Hand Raising'] += 9.5
-        logits['Attentive'] -= 5.0
-        logits['Listening'] -= 5.0
-        logits['Writing'] -= 5.0
-        logits['Using Phone'] -= 5.0
-        logits['Standing'] -= 5.0
+      // Check for head tilt (resting head sideways to sleep on hand or desk)
+      let headTiltAngle = 0
+      if (lEye && rEye) {
+        headTiltAngle = Math.abs(lEye.y - rEye.y) / Math.max(1, Math.abs(lEye.x - rEye.x))
+      } else if (lEar && rEar) {
+        headTiltAngle = Math.abs(lEar.y - rEar.y) / Math.max(1, Math.abs(lEar.x - rEar.x))
       }
 
-      // ── B. PHONE HOLDING KINEMATICS (ONE-HANDED OR TWO-HANDED) ────────────
-      // Check if EITHER wrist or bent forearm is held up near face, chest, or ear
+      // Check if wrist is near cheek/chin
       let wristNearFace = false
-      const wrists = [
-        { k: lWrist, elbow: lElbow },
-        { k: rWrist, elbow: rElbow },
-      ]
-
-      for (const { k: w, elbow: el } of wrists) {
-        if (!w) continue
-        // Vertical check: wrist is between chin/ear height and mid-torso
-        const verticalMatch = w.y >= headPoint.y - (vh * 0.06) && w.y <= shoulderY + (vh * 0.32)
-        // Horizontal check: wrist is within the body/shoulder span
-        const horizMatch = Math.abs(w.x - headPoint.x) < bw * 0.90
-        // Forearm pointing upward (elbow below wrist)
-        const forearmUp = el ? w.y < el.y + 10 : false
-
-        if (verticalMatch && (horizMatch || forearmUp) && !poseInfo.handRaised) {
+      const wrists = [lWrist, rWrist].filter(Boolean)
+      for (const w of wrists) {
+        const verticalMatch = w.y >= headPoint.y - (vh * 0.04) && w.y <= shoulderY + (vh * 0.25)
+        const horizMatch = Math.abs(w.x - headPoint.x) < shoulderW * 0.75
+        if (verticalMatch && horizMatch) {
           wristNearFace = true
           break
         }
       }
 
-      if (wristNearFace) {
-        poseInfo.oneHandAtFace = true
-        logits['Using Phone'] += 6.5
-        logits['Attentive'] -= 4.0
-        logits['Listening'] -= 4.0
-        logits['Standing'] -= 6.0
+      // ── A. SLEEPING DETECTION (CRITICAL SAFEGUARD) ─────────────────────────
+      // Case 1: Head tilted sideways resting on wrist/arm (hand at face resting to sleep)
+      // Case 2: Head slumped down below shoulder line
+      // Case 3: Face buried face-down on desk (no nose/eyes visible)
+      const isHeadTiltedOnArm = wristNearFace && (headTiltAngle > 0.25 || (nose && shoulderY && nose.y > shoulderY - (vh * 0.05)))
+      const isSlumpedDown = nose && shoulderY && (nose.y - shoulderY > vh * 0.08)
+      const isFaceBuriedOnDesk = (!nose && !lEye && !rEye) && (y2 > vh * 0.65 || bh < bw * 0.85)
+
+      if (isHeadTiltedOnArm || isSlumpedDown || isFaceBuriedOnDesk) {
+        poseInfo.isRestingOnArm = true
+        logits['Sleeping'] += 9.5
+        logits['Using Phone'] = -8.0  // NOT using phone! Resting to sleep!
+        logits['Attentive'] = -8.0
+        logits['Listening'] = -8.0
+        logits['Standing'] = -15.0
+        poseInfo.headPitch = 'slumped/resting'
       }
 
-      // Two-handed phone holding (wrists close together in front of chest)
-      if (lWrist && rWrist && !poseInfo.handRaised) {
-        const wristDist = Math.hypot(lWrist.x - rWrist.x, lWrist.y - rWrist.y)
-        const midWristY = (lWrist.y + rWrist.y) / 2
-        if (wristDist < shoulderW * 0.75 && midWristY < shoulderY + (vh * 0.32)) {
-          logits['Using Phone'] += 5.5
-          logits['Attentive'] -= 3.5
-          logits['Listening'] -= 3.5
+      // ── B. HAND RAISING ───────────────────────────────────────────────────
+      // Hand clearly raised high above eyes / head
+      const leftHandUp = lWrist && lWrist.y < headPoint.y - (vh * 0.03)
+      const rightHandUp = rWrist && rWrist.y < headPoint.y - (vh * 0.03)
+
+      if ((leftHandUp || rightHandUp) && !isHeadTiltedOnArm && !isSlumpedDown) {
+        poseInfo.handRaised = true
+        logits['Hand Raising'] += 10.0
+        logits['Attentive'] -= 6.0
+        logits['Listening'] -= 6.0
+        logits['Writing'] -= 6.0
+        logits['Using Phone'] -= 6.0
+        logits['Standing'] -= 6.0
+        logits['Sleeping'] -= 6.0
+      }
+
+      // ── C. PHONE USAGE (ONLY WHEN CONFIRMED BY REAL DETECTION OR TEXTING POSE) ──
+      // Do NOT predict Using Phone simply because hand is near face!
+      if (!isHeadTiltedOnArm && !isSlumpedDown) {
+        // Two-handed texting pose: both wrists together in front of chest, head looking down
+        if (lWrist && rWrist && !poseInfo.handRaised) {
+          const wristDist = Math.hypot(lWrist.x - rWrist.x, lWrist.y - rWrist.y)
+          const midWristY = (lWrist.y + rWrist.y) / 2
+          const headLookingDown = nose && shoulderY && (nose.y > shoulderY - (vh * 0.02))
+          if (wristDist < shoulderW * 0.65 && midWristY > shoulderY && midWristY < shoulderY + (vh * 0.35) && headLookingDown) {
+            logits['Using Phone'] += 6.5
+            logits['Attentive'] -= 3.5
+            logits['Listening'] -= 3.5
+          }
+        }
+
+        // If phone was detected and hand is raised near ear (calling)
+        if (hasPhone && wristNearFace) {
+          poseInfo.oneHandAtFace = true
+          logits['Using Phone'] += 8.0
+          logits['Attentive'] -= 5.0
+          logits['Listening'] -= 5.0
         }
       }
 
-      // ── C. STANDING VS SITTING (STRICT CRITERIA) ──────────────────────────
+      // ── D. STANDING VS SITTING (STRICT CRITERIA) ──────────────────────────
       // Standing is ONLY valid when lower body (ankles or knees) is physically visible!
       const anklesVisible = (lAnkle && lAnkle.y > vh * 0.60) || (rAnkle && rAnkle.y > vh * 0.60)
       const kneesVisible = (lKnee && lKnee.y > vh * 0.50) || (rKnee && rKnee.y > vh * 0.50)
@@ -350,7 +372,7 @@ export class LocalVisionEngine {
       if (anklesVisible || (kneesVisible && hipsHigh && fullBodyTallBox)) {
         poseInfo.isStanding = true
         poseInfo.torsoPitch = 'standing'
-        logits['Standing'] = 7.5
+        logits['Standing'] = 8.0
         logits['Attentive'] += 0.5
       } else {
         // Upper-body portrait = Sitting in chair at desk
@@ -359,60 +381,57 @@ export class LocalVisionEngine {
         logits['Standing'] = -15.0
       }
 
-      // ── D. SLEEPING ───────────────────────────────────────────────────────
-      if (nose && shoulderY) {
-        const headDrop = nose.y - shoulderY
-        if (headDrop > vh * 0.11) {
-          logits['Sleeping'] += 8.0
-          logits['Attentive'] -= 6.0
-          logits['Listening'] -= 6.0
-          poseInfo.headPitch = 'slumped'
-        }
-      }
-
       // ── E. WRITING & READING ──────────────────────────────────────────────
-      if (nose && shoulderY && !wristNearFace && !hasPhone) {
+      if (nose && shoulderY && !wristNearFace && !hasPhone && !isHeadTiltedOnArm && !isSlumpedDown) {
         const headDrop = nose.y - shoulderY
-        if (headDrop > vh * 0.03 && headDrop <= vh * 0.11) {
+        if (headDrop > vh * 0.03 && headDrop <= vh * 0.08) {
           logits['Writing'] += 4.5
           logits['Reading'] += 4.2
-          logits['Attentive'] -= 1.5
-          logits['Listening'] -= 1.5
+          logits['Attentive'] -= 1.0
+          logits['Listening'] -= 1.0
           poseInfo.headPitch = 'downward'
         }
       }
 
       // ── F. TALKING / LOOKING SIDEWAYS ─────────────────────────────────────
-      if (nose && lEar && rEar && !wristNearFace) {
+      if (nose && lEar && rEar && !wristNearFace && !isHeadTiltedOnArm) {
         const earCenter = (lEar.x + rEar.x) / 2
         const yawSkew = Math.abs(nose.x - earCenter) / Math.max(1, shoulderW)
-        if (yawSkew > 0.28) {
-          logits['Talking'] += 4.5
+        if (yawSkew > 0.30) {
+          logits['Talking'] += 5.0
           logits['Attentive'] -= 2.0
           logits['Listening'] -= 1.0
         }
       }
 
       // ── G. ATTENTIVE & LISTENING (NORMAL SITTING WITH UPRIGHT HEAD) ────────
-      if (!poseInfo.phoneNearby && !poseInfo.oneHandAtFace && !poseInfo.handRaised) {
-        if (nose && nose.y <= shoulderY + (vh * 0.03)) {
-          logits['Attentive'] += 4.0
-          logits['Listening'] += 3.8
+      if (!poseInfo.phoneNearby && !poseInfo.handRaised && !isHeadTiltedOnArm && !isSlumpedDown) {
+        if (nose && nose.y <= shoulderY + (vh * 0.02) && headTiltAngle < 0.20) {
+          logits['Listening'] += 5.5
+          logits['Attentive'] += 5.2
+          logits['Using Phone'] = -8.0
+          logits['Standing'] = -15.0
           poseInfo.headPitch = 'upright'
         }
       }
     } else {
-      // Fallback when pose keypoints are not detected (dim light)
+      // Fallback when pose keypoints are not detected (e.g. face buried on desk or dim light)
       logits['Standing'] = -15.0
-      if (!hasPhone) {
-        logits['Attentive'] += 1.5
-        logits['Listening'] += 1.5
+      logits['Using Phone'] = -8.0
+      // Check if person box is low down (head on desk / sleeping)
+      if (y2 > vh * 0.65 || bh < bw * 0.85) {
+        logits['Sleeping'] += 8.0
+        logits['Attentive'] = -6.0
+        logits['Listening'] = -6.0
+      } else {
+        logits['Listening'] += 2.0
+        logits['Attentive'] += 2.0
       }
     }
 
     // Convert logits into crisp, calibrated Softmax probabilities
     const rawScores = BEHAVIOUR_CLASSES.map(cls => logits[cls] || 0)
-    const probs = softmax(rawScores, 0.60)
+    const probs = softmax(rawScores, 0.55)
 
     const probMap = {}
     let maxIdx = 0
@@ -521,74 +540,7 @@ export class LocalVisionEngine {
         }
       }
 
-      // 2. Optical Rectangle / Bright Screen Fallback for Phone in Hand
-      // When a phone screen faces the camera, it may not register as 'cell phone'
-      // due to light glare. We scan the person's torso/hand area for bright rectangular objects.
-      if (detectedObjects.filter(o => o.class === 'cell phone').length === 0 && personBoxes.length > 0) {
-        try {
-          const imgData = ctx.getImageData(0, 0, cw, ch)
-          const data = imgData.data
-
-          for (const p of personBoxes) {
-            // Scale bbox to canvas space
-            const cpx1 = Math.max(0, Math.floor(p.bbox[0] * scale))
-            const cpy1 = Math.max(0, Math.floor(p.bbox[1] * scale))
-            const cpx2 = Math.min(cw, Math.ceil(p.bbox[2] * scale))
-            const cpy2 = Math.min(ch, Math.ceil(p.bbox[3] * scale))
-            const cpw = cpx2 - cpx1
-            const cph = cpy2 - cpy1
-
-            // Sample region between upper chest and waist (where hands hold a phone)
-            const scanY1 = cpy1 + Math.floor(cph * 0.15)
-            const scanY2 = cpy1 + Math.floor(cph * 0.85)
-            const scanX1 = Math.max(0, cpx1 - Math.floor(cpw * 0.15))
-            const scanX2 = Math.min(cw, cpx2 + Math.floor(cpw * 0.15))
-
-            let brightPixels = 0
-            let minBx = cw, maxBx = 0, minBy = ch, maxBy = 0
-            const step = 4
-
-            for (let y = scanY1; y < scanY2; y += step) {
-              for (let x = scanX1; x < scanX2; x += step) {
-                const idx = (y * cw + x) * 4
-                const r = data[idx]
-                const g = data[idx + 1]
-                const b = data[idx + 2]
-                // High brightness check for glowing smartphone screen (white/bright display)
-                if (r > 185 && g > 185 && b > 185) {
-                  brightPixels++
-                  if (x < minBx) minBx = x
-                  if (x > maxBx) maxBx = x
-                  if (y < minBy) minBy = y
-                  if (y > maxBy) maxBy = y
-                }
-              }
-            }
-
-            const clusterW = maxBx - minBx
-            const clusterH = maxBy - minBy
-            const clusterArea = clusterW * clusterH
-            const ar = Math.max(clusterW, clusterH) / Math.max(1, Math.min(clusterW, clusterH))
-
-            // Phone screen geometry check:
-            // Aspect ratio between 1.25 and 2.9, area between 300 and 18000 in canvas space,
-            // with at least 15 sampled bright pixels in cluster
-            if (brightPixels >= 15 && clusterArea >= 300 && clusterArea <= 18000 && ar >= 1.25 && ar <= 2.9) {
-              const ox1 = minBx / scale
-              const oy1 = minBy / scale
-              const ox2 = maxBx / scale
-              const oy2 = maxBy / scale
-              detectedObjects.push({
-                class: 'cell phone',
-                score: 0.88,
-                bbox: [ox1, oy1, ox2, oy2],
-              })
-            }
-          }
-        } catch { /* ignore optical fallback error */ }
-      }
-
-      // 3. Run MoveNet Pose Estimation on scaled canvas
+      // 2. Run MoveNet Pose Estimation on scaled canvas
       if (this.poseModel && personBoxes.length > 0) {
         try {
           const poses = await this.poseModel.estimatePoses(canvas, {
