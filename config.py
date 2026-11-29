@@ -168,7 +168,6 @@ KPI_GROUPS: dict[str, list[str]] = {
     "standing": ["STANDING", "Standing"],
     "attentive": ["ATTENTIVE", "Attentive"],
     "uncertain": ["UNCERTAIN", "Uncertain", "UNKNOWN", "Unknown"],
-}
     "bowed_down": ["BOWED DOWN", "Bowed Down"],
     "looking_away": ["LOOKING AWAY", "Looking Away", "Distracted"],
     "unknown": ["UNKNOWN", "Unknown", "Absent"],
