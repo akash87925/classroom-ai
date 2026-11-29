@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Classroom AI" />
+    <meta name="application-name" content="Classroom AI" />
+    <meta
+      name="description"
+      content="Classroom Behaviour Detection — AI-powered real-time classroom activity analytics with multi-student tracking and zero-biometric privacy."
+    />
+    <meta name="theme-color" content="#080D0A" />
+    <title>Classroom AI — Real-Time Classroom Intelligence</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Google Identity Services (Official Google Sign-In) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script type="module" crossorigin src="/assets/index-B9ZEnVeO.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DI-zqpsC.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // Completely remove and suppress any Netlify badge, drawer, HUD, or watermark
+      (function() {
+        function removeNetlifyElements() {
+          var selectors = [
+            '#nl-badge-frame',
+            '#nl-badge',
+            '[id*="nl-badge"]',
+            '[class*="nl-badge"]',
+            'iframe[src*="netlify"]',
+            'iframe[id*="netlify"]',
+            '[id*="netlify"]',
+            '[class*="netlify"]',
+            '[data-netlify-drawer]',
+            '[data-netlify-hud]',
+            'netlify-drawer',
+            'a[href*="netlify.com"]'
+          ];
+          for (var i = 0; i < selectors.length; i++) {
+            var els = document.querySelectorAll(selectors[i]);
+            for (var j = 0; j < els.length; j++) {
+              els[j].style.setProperty('display', 'none', 'important');
+              els[j].style.setProperty('visibility', 'hidden', 'important');
+              els[j].style.setProperty('opacity', '0', 'important');
+              els[j].style.setProperty('pointer-events', 'none', 'important');
+              try { els[j].remove(); } catch (_) {}
+            }
+          }
+          // Also check for any standalone floating container containing "Netlify"
+          var bodyChildren = document.body ? document.body.children : [];
+          for (var k = 0; k < bodyChildren.length; k++) {
+            var child = bodyChildren[k];
+            if (child.id !== 'root' && child.tagName !== 'SCRIPT' && child.tagName !== 'STYLE') {
+              var txt = (child.textContent || '').toLowerCase();
+              if (txt.indexOf('netlify') !== -1 || txt.indexOf('powered by') !== -1) {
+                child.style.setProperty('display', 'none', 'important');
+                try { child.remove(); } catch (_) {}
+              }
+            }
+          }
+        }
+        removeNetlifyElements();
+        if (typeof MutationObserver !== 'undefined') {
+          var observer = new MutationObserver(removeNetlifyElements);
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+        window.addEventListener('DOMContentLoaded', removeNetlifyElements);
+        window.addEventListener('load', removeNetlifyElements);
+        setInterval(removeNetlifyElements, 500);
+      })();
+
+      if ('serviceWorker' in navigator && !window.location.host.includes('localhost:5173')) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').then((reg) => {
+            reg.update();
+          }).catch((err) => {
+            console.log('SW registration note:', err);
+          });
+        });
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+import{c as s,j as e,m as n,d as t}from"./index-B9ZEnVeO.js";import{B as a}from"./Button-BtisiFi-.js";/**
+ * @license lucide-react v0.454.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const o=s("House",[["path",{d:"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",key:"5wwlr5"}],["path",{d:"M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",key:"1d0kgt"}]]);function c(){return e.jsx("div",{className:"flex min-h-screen flex-col items-center justify-center bg-base px-6 text-center",children:e.jsxs(n.div,{initial:{opacity:0,y:20},animate:{opacity:1,y:0},transition:{duration:.4},children:[e.jsx("p",{className:"font-display text-7xl font-800 text-gradient sm:text-9xl",children:"404"}),e.jsx("h1",{className:"mt-4 text-2xl font-bold text-ink",children:"Page not found"}),e.jsx("p",{className:"mx-auto mt-2 max-w-sm text-sm text-muted",children:"The page you are looking for does not exist or has been moved."}),e.jsxs("div",{className:"mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row",children:[e.jsx(t,{to:"/",children:e.jsx(a,{variant:"primary",icon:o,children:"Back to Home"})}),e.jsx(t,{to:"/dashboard",children:e.jsx(a,{variant:"secondary",children:"Open Dashboard"})})]})]})})}export{c as default};
