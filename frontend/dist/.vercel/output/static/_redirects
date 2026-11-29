@@ -1,4 +1,0 @@
-# Fallback API proxy — only used when the app is built with a relative
-# VITE_API_URL (/api). Points to the Render backend.
-/api/*  https://classroom-ai-backend.onrender.com/api/:splat  200!
-/*      /index.html                                       200
