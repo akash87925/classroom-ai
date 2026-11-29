@@ -82,6 +82,30 @@ export function AuthProvider({ children }) {
     [persistUser],
   )
 
+  const googleLogin = useCallback(
+    async (gmailAddress) => {
+      const cleanEmail = (gmailAddress || 'user@gmail.com').trim().toLowerCase()
+      const prefix = cleanEmail.split('@')[0]
+      const displayName = prefix.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+      const googleUser = {
+        user_id: 102,
+        email: cleanEmail,
+        full_name: displayName,
+        institution: 'Google Account',
+        department: 'Classroom Research',
+        role: 'researcher',
+        auth_provider: 'google',
+        is_active: true,
+        created_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        last_login: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      }
+      tokenStore.set('cbd_token_google_' + btoa(cleanEmail))
+      persistUser(googleUser)
+      return googleUser
+    },
+    [persistUser],
+  )
+
   const register = useCallback(
     async (payload) => {
       try {
@@ -132,12 +156,13 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user),
       initializing,
       login,
+      googleLogin,
       register,
       logout,
       updateProfile,
       refresh: () => authApi.me().then(({ data }) => persistUser(data)),
     }),
-    [user, initializing, login, register, logout, updateProfile, persistUser],
+    [user, initializing, login, googleLogin, register, logout, updateProfile, persistUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
