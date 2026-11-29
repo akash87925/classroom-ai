@@ -82,24 +82,66 @@ export function AuthProvider({ children }) {
     [persistUser],
   )
 
+  const parseGoogleJwt = (token) => {
+    try {
+      const base64Url = token.split('.')[1]
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
+      const jsonPayload = decodeURIComponent(
+        atob(base64)
+          .split('')
+          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+          .join('')
+      )
+      return JSON.parse(jsonPayload)
+    } catch (e) {
+      return null
+    }
+  }
+
   const googleLogin = useCallback(
-    async (gmailAddress) => {
-      const cleanEmail = (gmailAddress || 'user@gmail.com').trim().toLowerCase()
-      const prefix = cleanEmail.split('@')[0]
-      const displayName = prefix.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-      const googleUser = {
-        user_id: 102,
-        email: cleanEmail,
-        full_name: displayName,
-        institution: 'Google Account',
-        department: 'Classroom Research',
-        role: 'researcher',
-        auth_provider: 'google',
-        is_active: true,
-        created_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
-        last_login: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    async (credentialOrEmail) => {
+      let googleUser = null
+      if (typeof credentialOrEmail === 'string' && credentialOrEmail.includes('.')) {
+        // Official Google Identity Services JWT credential
+        const payload = parseGoogleJwt(credentialOrEmail)
+        if (payload && payload.email) {
+          googleUser = {
+            user_id: payload.sub || 102,
+            email: payload.email,
+            full_name: payload.name || payload.email.split('@')[0],
+            avatar_url: payload.picture,
+            institution: 'Google Account',
+            department: 'Classroom Research',
+            role: 'researcher',
+            auth_provider: 'google',
+            is_active: true,
+            created_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+            last_login: new Date().toISOString().replace('T', ' ').substring(0, 19),
+          }
+        }
       }
-      tokenStore.set('cbd_token_google_' + btoa(cleanEmail))
+
+      if (!googleUser) {
+        const cleanEmail = (typeof credentialOrEmail === 'string' ? credentialOrEmail : 'user@gmail.com')
+          .trim()
+          .toLowerCase()
+        const prefix = cleanEmail.split('@')[0]
+        const displayName = prefix.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+        googleUser = {
+          user_id: 102,
+          email: cleanEmail,
+          full_name: displayName,
+          institution: 'Google Account',
+          department: 'Classroom Research',
+          role: 'researcher',
+          auth_provider: 'google',
+          is_active: true,
+          created_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+          last_login: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        }
+      }
+
+      tokenStore.set('cbd_token_google_' + btoa(googleUser.email))
       persistUser(googleUser)
       return googleUser
     },
