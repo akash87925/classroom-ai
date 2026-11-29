@@ -554,7 +554,8 @@ export default function LiveCamera() {
       const y2 = Math.min(height, Math.max(0, coords[3]))
       const bw = x2 - x1
       const bh = y2 - y1
-      if (bw < 4 || bh < 4) return // skip degenerate boxes
+      if (bw < 30 || bh < 30) return // skip degenerate or tiny boxes
+      if (bw > width * 0.96 && bh > height * 0.96) return // skip whole-screen spurious boxes
 
       // Per-class color — prefer live colorMap from API, fall back to constants.
       const color = d.class_name === 'UNKNOWN'
