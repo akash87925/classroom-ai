@@ -16,6 +16,7 @@ import {
   Fingerprint,
   CheckCircle2,
   AlertTriangle,
+  Bug,
 } from 'lucide-react'
 import Badge from '../components/common/Badge.jsx'
 import Button from '../components/common/Button.jsx'
@@ -96,6 +97,7 @@ export default function LiveCamera() {
   const tickRef = useRef(null)
   const localEngineRef = useRef(new LocalVisionEngine())
   const [mlEngineReady, setMlEngineReady] = useState(false)
+  const [debugMode, setDebugMode] = useState(true)
 
   const [running, setRunning] = useState(false)
   const [ready, setReady] = useState(false)
@@ -902,6 +904,13 @@ export default function LiveCamera() {
                 >
                   Reset Tracking
                 </Button>
+                <Button
+                  variant={debugMode ? 'primary' : 'secondary'}
+                  icon={Bug}
+                  onClick={() => setDebugMode((v) => !v)}
+                >
+                  {debugMode ? 'Debug ON' : 'Debug'}
+                </Button>
               </div>
               <label className="btn-secondary cursor-pointer">
                 <Upload className="h-4 w-4" />
@@ -950,6 +959,145 @@ export default function LiveCamera() {
             <p className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
               {error}
             </p>
+          )}
+
+          {/* Developer Debug Panel — Multi-Model AI Behaviour Inspector */}
+          {debugMode && (
+            <div className="mt-4 rounded-2xl border border-emerald-500/30 bg-black/60 p-4 backdrop-blur sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                <div className="flex items-center gap-2">
+                  <Bug className="h-4 w-4 text-emerald-400" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    Developer AI Diagnostics & Behaviour Inspector
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
+                    Multi-Model v3
+                  </span>
+                  <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                    {Number.isFinite(latency) ? latency : 0}ms latency
+                  </span>
+                </div>
+              </div>
+
+              {detections.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted">
+                  No active persons detected in current frame. Point camera at a person to view real-time class probabilities, pose keypoints, and object detections.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  {detections.map((d, idx) => {
+                    const personScore = Math.round((d.person_score ?? d.confidence ?? 0.8) * 100)
+                    const behavConfidence = Math.round((d.confidence ?? 0) * 100)
+                    const probs = d.probabilities || {}
+                    const pose = d.poseInfo || {}
+                    const objects = d.objects || []
+
+                    return (
+                      <div
+                        key={d.track_id || idx}
+                        className="rounded-xl border border-line bg-surface/80 p-3.5 sm:p-4"
+                      >
+                        {/* Header: Track ID, Detection Score, Final Class */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/20 font-mono text-xs font-bold text-emerald-400">
+                              #{d.track_id ?? idx + 1}
+                            </span>
+                            <span className="text-xs font-semibold text-ink">
+                              Person Detection: <span className="font-mono text-emerald-400">{personScore}%</span>
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted">Final Prediction:</span>
+                            <span className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs font-bold text-sky-300">
+                              {d.class_name} ({behavConfidence}%)
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* All 9 Behaviour Probabilities Breakdown */}
+                        <div className="mt-3.5">
+                          <p className="text-[11px] font-medium text-muted">
+                            Class Probabilities Distribution:
+                          </p>
+                          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            {Object.entries(probs).map(([cls, probVal]) => {
+                              const pPct = Math.round(probVal * 100)
+                              const isWinner = cls === d.class_name
+                              return (
+                                <div
+                                  key={cls}
+                                  className={`rounded-lg p-2 transition-colors ${
+                                    isWinner
+                                      ? 'border border-sky-500/40 bg-sky-950/30'
+                                      : 'border border-line/60 bg-black/30'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className={isWinner ? 'font-bold text-sky-300' : 'text-muted'}>
+                                      {cls}
+                                    </span>
+                                    <span className="font-mono font-bold text-ink">
+                                      {pPct}%
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${
+                                        isWinner ? 'bg-sky-400' : 'bg-slate-600'
+                                      }`}
+                                      style={{ width: `${Math.min(100, Math.max(0, pPct))}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Object interactions & Pose keypoint diagnostics */}
+                        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line/60 pt-2.5 text-[11px] text-muted">
+                          <div>
+                            Detected Objects:{' '}
+                            <strong className="text-ink">
+                              {objects.length > 0
+                                ? objects.map((o) => `${o.class} (${Math.round(o.score * 100)}%)`).join(', ')
+                                : 'None in vicinity'}
+                            </strong>
+                          </div>
+                          <div>
+                            Pose Keypoints:{' '}
+                            <strong className="text-ink">
+                              {pose.keypointsFound ?? 0}/17 tracked
+                            </strong>
+                          </div>
+                          <div>
+                            Standing:{' '}
+                            <strong className={pose.isStanding ? 'text-emerald-400' : 'text-ink'}>
+                              {pose.isStanding ? 'Yes' : 'No'}
+                            </strong>
+                          </div>
+                          <div>
+                            Hand Raised:{' '}
+                            <strong className={pose.handRaised ? 'text-amber-400' : 'text-ink'}>
+                              {pose.handRaised ? 'Yes' : 'No'}
+                            </strong>
+                          </div>
+                          <div>
+                            Phone Nearby:{' '}
+                            <strong className={pose.phoneNearby ? 'text-pink-400' : 'text-ink'}>
+                              {pose.phoneNearby ? 'Detected' : 'No'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
