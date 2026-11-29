@@ -1,7 +1,6 @@
 {
-  "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "framework": "vite",
+  "buildCommand": "echo skip",
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]
