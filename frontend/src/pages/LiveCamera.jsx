@@ -837,12 +837,34 @@ export default function LiveCamera() {
                   <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE
                 </div>
               )}
-              {/* People count HUD badge */}
-              {running && people > 0 && (
-                <div className="absolute left-2 bottom-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-mono text-white backdrop-blur sm:left-3 sm:bottom-3 sm:text-xs">
-                  <Users className="h-3 w-3 text-emerald-400" />
-                  <span className="font-bold text-emerald-300">{people}</span>
-                  <span className="text-muted"> detected</span>
+              {/* People count & Live Activity HUD badges */}
+              {running && detections.length > 0 && (
+                <div className="absolute left-2 bottom-2 flex flex-wrap items-center gap-1.5 sm:left-3 sm:bottom-3 sm:gap-2">
+                  <div className="flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-1 text-[10px] font-mono text-white backdrop-blur sm:text-xs">
+                    <Users className="h-3 w-3 text-emerald-400" />
+                    <span className="font-bold text-emerald-300">{people}</span>
+                    <span className="text-muted"> detected</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-black/80 px-2.5 py-1 text-[10px] font-mono backdrop-blur sm:text-xs">
+                    <span className="text-muted">Activity:</span>
+                    <span className="font-bold text-sky-300">{detections[0].class_name}</span>
+                    <span className="text-emerald-400">({Math.round((detections[0].confidence || 0) * 100)}%)</span>
+                  </div>
+                  {detections[0].poseInfo?.phoneNearby && (
+                    <div className="flex items-center gap-1 rounded-full border border-pink-500/50 bg-pink-950/85 px-2 py-0.5 text-[10px] font-mono text-pink-300 backdrop-blur sm:text-xs">
+                      <span>📱 Phone Detected</span>
+                    </div>
+                  )}
+                  {detections[0].poseInfo?.oneHandAtFace && (
+                    <div className="flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/85 px-2 py-0.5 text-[10px] font-mono text-amber-300 backdrop-blur sm:text-xs">
+                      <span>✋ Hand At Face</span>
+                    </div>
+                  )}
+                  {detections[0].poseInfo?.handRaised && (
+                    <div className="flex items-center gap-1 rounded-full border border-orange-500/50 bg-orange-950/85 px-2 py-0.5 text-[10px] font-mono text-orange-300 backdrop-blur sm:text-xs">
+                      <span>🙋 Hand Raised</span>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="absolute right-2 top-2 flex items-center gap-1.5 sm:right-3 sm:top-3">
