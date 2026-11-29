@@ -97,6 +97,7 @@ export default function LiveCamera() {
   const tickRef = useRef(null)
   const localEngineRef = useRef(new LocalVisionEngine())
   const [mlEngineReady, setMlEngineReady] = useState(false)
+  const [engineLoadingMsg, setEngineLoadingMsg] = useState('Loading Vision Engine...')
   const [debugMode, setDebugMode] = useState(true)
 
   const [running, setRunning] = useState(false)
@@ -178,6 +179,16 @@ export default function LiveCamera() {
     }, 1000)
     return () => clearTimeout(timer)
   }, [model.data, model.error, infStatus.data, infStatus.error, model.reload, infStatus.reload])
+
+  // Preload and warm up AI Vision models immediately in background on page load
+  useEffect(() => {
+    localEngineRef.current.preload().then((ok) => {
+      if (ok) {
+        setMlEngineReady(true)
+        setEngineLoadingMsg('')
+      }
+    })
+  }, [])
 
   const colorMap = useMemo(() => {
     const map = {}
@@ -346,13 +357,15 @@ export default function LiveCamera() {
       const personCount = localData.person_count ?? dets.length
 
       // Update ML engine ready state from the engine object
-      if (localEngineRef.current.ready && !mlEngineReady) {
-        setMlEngineReady(true)
+      if (localEngineRef.current.ready) {
+        if (!mlEngineReady) setMlEngineReady(true)
+        if (engineLoadingMsg) setEngineLoadingMsg('')
       }
 
-      // If models still loading, skip this frame quietly
+      // If models still loading, show progress and skip frame quietly
       if (localData._loading) {
         inflightRef.current = false
+        if (localData.loadingProgress) setEngineLoadingMsg(localData.loadingProgress)
         return
       }
 
@@ -835,6 +848,16 @@ export default function LiveCamera() {
               {running && (
                 <div className="absolute left-2 top-2 flex items-center gap-2 rounded-full bg-red-600/85 px-2.5 py-1 text-[11px] font-bold text-white sm:left-3 sm:top-3 sm:text-xs">
                   <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE
+                </div>
+              )}
+              {/* First-time engine warmup banner */}
+              {running && detections.length === 0 && engineLoadingMsg && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm pointer-events-none">
+                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-sky-500/40 bg-black/85 px-4 py-3 text-center shadow-xl">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+                    <p className="font-mono text-xs font-bold text-sky-300">{engineLoadingMsg}</p>
+                    <p className="text-[10px] text-muted">Downloading & compiling AI models into WebGL GPU</p>
+                  </div>
                 </div>
               )}
               {/* People count & Live Activity HUD badges */}
