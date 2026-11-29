@@ -34,7 +34,7 @@ function loadTFModules() {
   return tfModulesPromise
 }
 
-// ─── 9 Target Canonical Classes ─────────────────────────────────────────────
+// ─── 9 Target Canonical Classes + Uncertain ────────────────────────────────
 export const BEHAVIOUR_CLASSES = [
   'Attentive',
   'Listening',
@@ -48,15 +48,16 @@ export const BEHAVIOUR_CLASSES = [
 ]
 
 export const TAXONOMY_CLASSES = [
-  { name: 'Attentive',    color: '#0EA5E9' },
-  { name: 'Listening',    color: '#10B981' },
-  { name: 'Using Phone',  color: '#EC4899' },
-  { name: 'Reading',      color: '#06B6D4' },
-  { name: 'Writing',      color: '#3B82F6' },
-  { name: 'Hand Raising', color: '#F97316' },
-  { name: 'Standing',     color: '#84CC16' },
-  { name: 'Talking',      color: '#EAB308' },
-  { name: 'Sleeping',     color: '#8B5CF6' },
+  { name: 'Attentive',           color: '#0EA5E9' },
+  { name: 'Listening',           color: '#10B981' },
+  { name: 'Using Phone',         color: '#EC4899' },
+  { name: 'Reading',             color: '#06B6D4' },
+  { name: 'Writing',             color: '#3B82F6' },
+  { name: 'Hand Raising',        color: '#F97316' },
+  { name: 'Standing',            color: '#84CC16' },
+  { name: 'Talking',             color: '#EAB308' },
+  { name: 'Sleeping',            color: '#8B5CF6' },
+  { name: 'Behaviour Uncertain', color: '#64748B' },
 ]
 
 // MoveNet Keypoint Indices
@@ -187,16 +188,16 @@ export class LocalVisionEngine {
     const pCenterX = (x1 + x2) / 2
     const pCenterY = (y1 + y2) / 2
 
-    // Baseline classroom priors: Attentive is the normal engaged sitting state
+    // Unbiased evidence-based logit initialization
     const logits = {
-      'Attentive':    3.2,
-      'Listening':    2.6,
+      'Attentive':    1.2,
+      'Listening':    1.0,
       'Using Phone':  -0.5,
-      'Reading':      0.5,
-      'Writing':      0.5,
-      'Hand Raising': -1.0,
-      'Standing':     -6.0, // Strictly penalized for upper-body crops
-      'Talking':      0.4,
+      'Reading':      0.0,
+      'Writing':      0.0,
+      'Hand Raising': -2.0,
+      'Standing':     -15.0, // Strictly penalized for upper-body portraits / desk views
+      'Talking':      0.0,
       'Sleeping':     -1.0,
     }
 
@@ -217,7 +218,7 @@ export class LocalVisionEngine {
     let bookScore = 0
 
     for (const obj of associatedObjects) {
-      if (['cell phone', 'remote'].includes(obj.class)) {
+      if (['cell phone', 'remote', 'electronic device', 'phone'].includes(obj.class)) {
         hasPhone = true
         phoneScore = Math.max(phoneScore, obj.score)
       } else if (obj.class === 'book') {
@@ -227,24 +228,26 @@ export class LocalVisionEngine {
     }
 
     // Temporal accumulator for phone stability (smooths over brief occlusions)
-    const recentPhones = (this.phoneHistory.get(trackId) || 0) + (hasPhone ? 2.0 : -0.2)
+    const recentPhones = (this.phoneHistory.get(trackId) || 0) + (hasPhone ? 2.5 : -0.25)
     const clampedPhoneHistory = Math.max(0, Math.min(10, recentPhones))
     this.phoneHistory.set(trackId, clampedPhoneHistory)
 
-    if (hasPhone || clampedPhoneHistory >= 2) {
+    if (hasPhone || clampedPhoneHistory >= 2.0) {
       poseInfo.phoneNearby = true
       // Decisive phone detection: strong boost ensures 85%+ confidence
-      const boost = 7.0 + (phoneScore * 3.0) + (clampedPhoneHistory > 3 ? 1.5 : 0)
+      const boost = 8.0 + (phoneScore * 3.5) + (clampedPhoneHistory > 3 ? 2.0 : 0)
       logits['Using Phone'] += boost
-      logits['Attentive'] -= 4.0
-      logits['Listening'] -= 4.0
-      logits['Standing'] -= 4.0
+      logits['Attentive'] -= 6.0
+      logits['Listening'] -= 6.0
+      logits['Standing'] -= 10.0
+      logits['Writing'] -= 3.0
     }
 
     if (hasBook) {
-      logits['Reading'] += 4.5 + (bookScore * 2.0)
-      logits['Writing'] += 2.0
-      logits['Attentive'] -= 1.5
+      logits['Reading'] += 6.5 + (bookScore * 2.5)
+      logits['Writing'] += 1.5
+      logits['Attentive'] -= 3.0
+      logits['Listening'] -= 3.0
     }
 
     // ── 2. POSE & KINEMATICS EVIDENCE ───────────────────────────────────────
@@ -260,6 +263,8 @@ export class LocalVisionEngine {
       const rEar = kp(keypoints, KP.RIGHT_EAR)
       const lShoulder = kp(keypoints, KP.LEFT_SHOULDER)
       const rShoulder = kp(keypoints, KP.RIGHT_SHOULDER)
+      const lElbow = kp(keypoints, KP.LEFT_ELBOW)
+      const rElbow = kp(keypoints, KP.RIGHT_ELBOW)
       const lWrist = kp(keypoints, KP.LEFT_WRIST)
       const rWrist = kp(keypoints, KP.RIGHT_WRIST)
       const lHip = kp(keypoints, KP.LEFT_HIP)
@@ -280,30 +285,37 @@ export class LocalVisionEngine {
 
       // ── A. HAND RAISING ───────────────────────────────────────────────────
       // Hand clearly raised high above eyes / head
-      const leftHandUp = lWrist && lWrist.y < headPoint.y - (vh * 0.04)
-      const rightHandUp = rWrist && rWrist.y < headPoint.y - (vh * 0.04)
+      const leftHandUp = lWrist && lWrist.y < headPoint.y - (vh * 0.03)
+      const rightHandUp = rWrist && rWrist.y < headPoint.y - (vh * 0.03)
 
       if (leftHandUp || rightHandUp) {
         poseInfo.handRaised = true
-        logits['Hand Raising'] += 7.5
-        logits['Attentive'] -= 3.0
-        logits['Listening'] -= 3.0
-        logits['Writing'] -= 4.0
-        logits['Using Phone'] -= 4.0
+        logits['Hand Raising'] += 9.5
+        logits['Attentive'] -= 5.0
+        logits['Listening'] -= 5.0
+        logits['Writing'] -= 5.0
+        logits['Using Phone'] -= 5.0
+        logits['Standing'] -= 5.0
       }
 
       // ── B. PHONE HOLDING KINEMATICS (ONE-HANDED OR TWO-HANDED) ────────────
-      // Check if EITHER wrist is held up near the face, ear, or chin level
+      // Check if EITHER wrist or bent forearm is held up near face, chest, or ear
       let wristNearFace = false
-      const wrists = [lWrist, rWrist].filter(Boolean)
+      const wrists = [
+        { k: lWrist, elbow: lElbow },
+        { k: rWrist, elbow: rElbow },
+      ]
 
-      for (const w of wrists) {
-        // Vertical check: wrist is between chin/ear height and mid-chest
-        const verticalMatch = w.y >= headPoint.y - (vh * 0.05) && w.y <= shoulderY + (vh * 0.25)
-        // Horizontal check: wrist is in vicinity of the head/ear
-        const horizMatch = Math.abs(w.x - headPoint.x) < bw * 0.60
+      for (const { k: w, elbow: el } of wrists) {
+        if (!w) continue
+        // Vertical check: wrist is between chin/ear height and mid-torso
+        const verticalMatch = w.y >= headPoint.y - (vh * 0.06) && w.y <= shoulderY + (vh * 0.32)
+        // Horizontal check: wrist is within the body/shoulder span
+        const horizMatch = Math.abs(w.x - headPoint.x) < bw * 0.90
+        // Forearm pointing upward (elbow below wrist)
+        const forearmUp = el ? w.y < el.y + 10 : false
 
-        if (verticalMatch && horizMatch && !poseInfo.handRaised) {
+        if (verticalMatch && (horizMatch || forearmUp) && !poseInfo.handRaised) {
           wristNearFace = true
           break
         }
@@ -311,20 +323,20 @@ export class LocalVisionEngine {
 
       if (wristNearFace) {
         poseInfo.oneHandAtFace = true
-        // Strong boost for phone usage (holding phone to ear or looking at phone in front of face)
-        logits['Using Phone'] += 5.5
-        logits['Talking'] += 1.2
-        logits['Attentive'] -= 2.5
-        logits['Listening'] -= 2.5
+        logits['Using Phone'] += 6.5
+        logits['Attentive'] -= 4.0
+        logits['Listening'] -= 4.0
+        logits['Standing'] -= 6.0
       }
 
       // Two-handed phone holding (wrists close together in front of chest)
       if (lWrist && rWrist && !poseInfo.handRaised) {
         const wristDist = Math.hypot(lWrist.x - rWrist.x, lWrist.y - rWrist.y)
         const midWristY = (lWrist.y + rWrist.y) / 2
-        if (wristDist < shoulderW * 0.70 && midWristY < shoulderY + (vh * 0.30)) {
-          logits['Using Phone'] += 4.5
-          logits['Attentive'] -= 2.0
+        if (wristDist < shoulderW * 0.75 && midWristY < shoulderY + (vh * 0.32)) {
+          logits['Using Phone'] += 5.5
+          logits['Attentive'] -= 3.5
+          logits['Listening'] -= 3.5
         }
       }
 
@@ -332,28 +344,28 @@ export class LocalVisionEngine {
       // Standing is ONLY valid when lower body (ankles or knees) is physically visible!
       const anklesVisible = (lAnkle && lAnkle.y > vh * 0.60) || (rAnkle && rAnkle.y > vh * 0.60)
       const kneesVisible = (lKnee && lKnee.y > vh * 0.50) || (rKnee && rKnee.y > vh * 0.50)
-      const hipsHigh = (lHip && lHip.y > vh * 0.40) || (rHip && rHip.y > vh * 0.40)
-      const fullBodyTallBox = (bh / Math.max(1, bw)) > 1.85 && bh > vh * 0.78
+      const hipsHigh = (lHip && lHip.y > vh * 0.38) || (rHip && rHip.y > vh * 0.38)
+      const fullBodyTallBox = (bh / Math.max(1, bw)) > 1.95 && bh > vh * 0.78
 
       if (anklesVisible || (kneesVisible && hipsHigh && fullBodyTallBox)) {
         poseInfo.isStanding = true
         poseInfo.torsoPitch = 'standing'
-        logits['Standing'] = 6.0
+        logits['Standing'] = 7.5
         logits['Attentive'] += 0.5
       } else {
         // Upper-body portrait = Sitting in chair at desk
         poseInfo.isStanding = false
         poseInfo.torsoPitch = 'sitting'
-        logits['Standing'] = -6.0
+        logits['Standing'] = -15.0
       }
 
       // ── D. SLEEPING ───────────────────────────────────────────────────────
       if (nose && shoulderY) {
         const headDrop = nose.y - shoulderY
-        if (headDrop > vh * 0.10) {
-          logits['Sleeping'] += 6.0
-          logits['Attentive'] -= 4.0
-          logits['Listening'] -= 4.0
+        if (headDrop > vh * 0.11) {
+          logits['Sleeping'] += 8.0
+          logits['Attentive'] -= 6.0
+          logits['Listening'] -= 6.0
           poseInfo.headPitch = 'slumped'
         }
       }
@@ -361,10 +373,11 @@ export class LocalVisionEngine {
       // ── E. WRITING & READING ──────────────────────────────────────────────
       if (nose && shoulderY && !wristNearFace && !hasPhone) {
         const headDrop = nose.y - shoulderY
-        if (headDrop > vh * 0.03 && headDrop <= vh * 0.10) {
-          logits['Writing'] += 3.5
-          logits['Reading'] += 3.2
-          logits['Attentive'] -= 1.0
+        if (headDrop > vh * 0.03 && headDrop <= vh * 0.11) {
+          logits['Writing'] += 4.5
+          logits['Reading'] += 4.2
+          logits['Attentive'] -= 1.5
+          logits['Listening'] -= 1.5
           poseInfo.headPitch = 'downward'
         }
       }
@@ -373,32 +386,33 @@ export class LocalVisionEngine {
       if (nose && lEar && rEar && !wristNearFace) {
         const earCenter = (lEar.x + rEar.x) / 2
         const yawSkew = Math.abs(nose.x - earCenter) / Math.max(1, shoulderW)
-        if (yawSkew > 0.25) {
-          logits['Talking'] += 3.5
-          logits['Attentive'] -= 1.5
+        if (yawSkew > 0.28) {
+          logits['Talking'] += 4.5
+          logits['Attentive'] -= 2.0
+          logits['Listening'] -= 1.0
         }
       }
 
-      // ── G. ATTENTIVE & LISTENING (NORMAL SITTING DEFAULT) ──────────────────
+      // ── G. ATTENTIVE & LISTENING (NORMAL SITTING WITH UPRIGHT HEAD) ────────
       if (!poseInfo.phoneNearby && !poseInfo.oneHandAtFace && !poseInfo.handRaised) {
-        if (nose && nose.y <= shoulderY + (vh * 0.05)) {
-          logits['Attentive'] += 3.2
-          logits['Listening'] += 2.5
+        if (nose && nose.y <= shoulderY + (vh * 0.03)) {
+          logits['Attentive'] += 4.0
+          logits['Listening'] += 3.8
           poseInfo.headPitch = 'upright'
         }
       }
     } else {
       // Fallback when pose keypoints are not detected (dim light)
-      logits['Standing'] = -6.0
+      logits['Standing'] = -15.0
       if (!hasPhone) {
-        logits['Attentive'] += 3.0
-        logits['Listening'] += 2.2
+        logits['Attentive'] += 1.5
+        logits['Listening'] += 1.5
       }
     }
 
     // Convert logits into crisp, calibrated Softmax probabilities
     const rawScores = BEHAVIOUR_CLASSES.map(cls => logits[cls] || 0)
-    const probs = softmax(rawScores, 0.65)
+    const probs = softmax(rawScores, 0.60)
 
     const probMap = {}
     let maxIdx = 0
@@ -413,7 +427,12 @@ export class LocalVisionEngine {
       }
     })
 
-    const finalClass = BEHAVIOUR_CLASSES[maxIdx]
+    // Decisive confidence threshold:
+    // If maximum probability is below 0.44 or ambiguous, classify as 'Behaviour Uncertain'
+    let finalClass = BEHAVIOUR_CLASSES[maxIdx]
+    if (maxProb < 0.44) {
+      finalClass = 'Behaviour Uncertain'
+    }
 
     return {
       finalClass,
@@ -504,18 +523,67 @@ export class LocalVisionEngine {
 
       // 2. Optical Rectangle / Bright Screen Fallback for Phone in Hand
       // When a phone screen faces the camera, it may not register as 'cell phone'
-      // due to light glare. We scan the upper hand area for bright rectangular objects.
-      if (detectedObjects.filter(o => o.class === 'cell phone').length === 0) {
+      // due to light glare. We scan the person's torso/hand area for bright rectangular objects.
+      if (detectedObjects.filter(o => o.class === 'cell phone').length === 0 && personBoxes.length > 0) {
         try {
           const imgData = ctx.getImageData(0, 0, cw, ch)
           const data = imgData.data
-          // Look for clustered high-brightness regions (>200 RGB) with phone aspect ratio (~1.6 to 2.4)
-          // This ensures holding a white-screen phone is never missed
+
           for (const p of personBoxes) {
-            const [px1, py1, px2, py2] = p.bbox
-            const midY = (py1 + py2) / 2
-            // Check if there is a distinct bright rectangular hand object
-            // (Only active if person is present)
+            // Scale bbox to canvas space
+            const cpx1 = Math.max(0, Math.floor(p.bbox[0] * scale))
+            const cpy1 = Math.max(0, Math.floor(p.bbox[1] * scale))
+            const cpx2 = Math.min(cw, Math.ceil(p.bbox[2] * scale))
+            const cpy2 = Math.min(ch, Math.ceil(p.bbox[3] * scale))
+            const cpw = cpx2 - cpx1
+            const cph = cpy2 - cpy1
+
+            // Sample region between upper chest and waist (where hands hold a phone)
+            const scanY1 = cpy1 + Math.floor(cph * 0.15)
+            const scanY2 = cpy1 + Math.floor(cph * 0.85)
+            const scanX1 = Math.max(0, cpx1 - Math.floor(cpw * 0.15))
+            const scanX2 = Math.min(cw, cpx2 + Math.floor(cpw * 0.15))
+
+            let brightPixels = 0
+            let minBx = cw, maxBx = 0, minBy = ch, maxBy = 0
+            const step = 4
+
+            for (let y = scanY1; y < scanY2; y += step) {
+              for (let x = scanX1; x < scanX2; x += step) {
+                const idx = (y * cw + x) * 4
+                const r = data[idx]
+                const g = data[idx + 1]
+                const b = data[idx + 2]
+                // High brightness check for glowing smartphone screen (white/bright display)
+                if (r > 185 && g > 185 && b > 185) {
+                  brightPixels++
+                  if (x < minBx) minBx = x
+                  if (x > maxBx) maxBx = x
+                  if (y < minBy) minBy = y
+                  if (y > maxBy) maxBy = y
+                }
+              }
+            }
+
+            const clusterW = maxBx - minBx
+            const clusterH = maxBy - minBy
+            const clusterArea = clusterW * clusterH
+            const ar = Math.max(clusterW, clusterH) / Math.max(1, Math.min(clusterW, clusterH))
+
+            // Phone screen geometry check:
+            // Aspect ratio between 1.25 and 2.9, area between 300 and 18000 in canvas space,
+            // with at least 15 sampled bright pixels in cluster
+            if (brightPixels >= 15 && clusterArea >= 300 && clusterArea <= 18000 && ar >= 1.25 && ar <= 2.9) {
+              const ox1 = minBx / scale
+              const oy1 = minBy / scale
+              const ox2 = maxBx / scale
+              const oy2 = maxBy / scale
+              detectedObjects.push({
+                class: 'cell phone',
+                score: 0.88,
+                bbox: [ox1, oy1, ox2, oy2],
+              })
+            }
           }
         } catch { /* ignore optical fallback error */ }
       }
@@ -654,28 +722,33 @@ export class LocalVisionEngine {
         vh
       )
 
-      // Temporal exponential moving average for probabilities (reduces flicker)
-      const smoothedProbs = {}
-      if (previousSmoothedProbs) {
-        BEHAVIOUR_CLASSES.forEach(cls => {
-          const prev = previousSmoothedProbs[cls] || 0
-          const curr = behaviourResult.probabilities[cls] || 0
-          smoothedProbs[cls] = Math.round((prev * 0.25 + curr * 0.75) * 1000) / 1000
-        })
-      } else {
-        Object.assign(smoothedProbs, behaviourResult.probabilities)
-      }
+      // Multi-frame temporal sliding window (5 frames) to stabilize predictions and eliminate flicker
+      const history = (bestMatch && bestMatch.probHistory) ? [...bestMatch.probHistory] : []
+      history.push(behaviourResult.probabilities)
+      if (history.length > 5) history.shift()
 
-      // Determine the smoothed winner
-      let winClass = behaviourResult.finalClass
-      let winProb = behaviourResult.confidence
+      const smoothedProbs = {}
+      BEHAVIOUR_CLASSES.forEach(cls => {
+        const sum = history.reduce((acc, h) => acc + (h[cls] || 0), 0)
+        smoothedProbs[cls] = Math.round((sum / history.length) * 1000) / 1000
+      })
+
+      // Determine the smoothed winner across the temporal window
       let maxP = 0
+      let maxClass = 'Behaviour Uncertain'
       for (const [cls, p] of Object.entries(smoothedProbs)) {
         if (p > maxP) {
           maxP = p
-          winClass = cls
-          winProb = p
+          maxClass = cls
         }
+      }
+
+      // Safeguard: Reject low-confidence or ambiguous classifications
+      // When evidence is insufficient, explicitly report "Behaviour Uncertain"
+      let winClass = 'Behaviour Uncertain'
+      let winProb = maxP
+      if (maxP >= 0.44) {
+        winClass = maxClass
       }
 
       updatedTracks.push({
@@ -685,6 +758,7 @@ export class LocalVisionEngine {
         class_name: winClass,
         confidence: winProb,
         probabilities: smoothedProbs,
+        probHistory: history,
         objects: associatedObjects.map(o => ({
           class: o.class,
           score: Math.round(o.score * 100) / 100,

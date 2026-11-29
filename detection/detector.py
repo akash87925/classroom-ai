@@ -129,49 +129,48 @@ _MODEL_CACHE: dict[tuple[str, str], Any] = {}
 # COCO class ID for "person"
 _COCO_PERSON_CLASS = 0
 
-# Maps labels a checkpoint may emit → canonical 10-class display labels.
+# Maps labels a checkpoint may emit → canonical target display labels.
 _LEGACY_LABEL_MAP: dict[str, str] = {
-    # Canonical forms (10 behaviours + UNKNOWN)
-    "ATTENTIVE": "ATTENTIVE",
-    "SLEEPING": "SLEEPING",
-    "READING": "READING",
+    # Canonical forms
+    "LISTENING": "LISTENING",
     "WRITING": "WRITING",
-    "WATCHING PHONE": "WATCHING PHONE",
+    "READING": "READING",
     "TALKING": "TALKING",
+    "USING PHONE": "USING PHONE",
+    "SLEEPING": "SLEEPING",
+    "HAND RAISING": "HAND RAISING",
     "STANDING": "STANDING",
-    "BOWED DOWN": "BOWED DOWN",
-    "USING LAPTOP": "USING LAPTOP",
-    "RAISING HAND": "RAISING HAND",
-    "UNKNOWN": "UNKNOWN",
+    "ATTENTIVE": "ATTENTIVE",
+    "UNCERTAIN": "UNCERTAIN",
     # Legacy and alias forms
-    "Attentive": "ATTENTIVE",
-    "Reading": "READING",
+    "Listening": "LISTENING",
     "Writing": "WRITING",
-    "Using Phone": "WATCHING PHONE",
-    "Watching Phone": "WATCHING PHONE",
-    "WATCHING MOBILE": "WATCHING PHONE",
-    "Watching Mobile": "WATCHING PHONE",
-    "Sleeping": "SLEEPING",
+    "Reading": "READING",
     "Talking": "TALKING",
-    "Bowed Down": "BOWED DOWN",
+    "Using Phone": "USING PHONE",
+    "Watching Phone": "USING PHONE",
+    "WATCHING PHONE": "USING PHONE",
+    "WATCHING MOBILE": "USING PHONE",
+    "Watching Mobile": "USING PHONE",
+    "Sleeping": "SLEEPING",
+    "Hand Raising": "HAND RAISING",
+    "Raising Hand": "HAND RAISING",
+    "RAISING HAND": "HAND RAISING",
+    "hand-raising": "HAND RAISING",
     "Standing": "STANDING",
-    "Using Laptop": "USING LAPTOP",
-    "Laptop": "USING LAPTOP",
-    "laptop": "USING LAPTOP",
-    "Raising Hand": "RAISING HAND",
-    "hand-raising": "RAISING HAND",
-    "Hand-Raising": "RAISING HAND",
-    "Distracted": "UNKNOWN",
-    "Looking Away": "UNKNOWN",
-    "LOOKING AWAY": "UNKNOWN",
-    "Absent": "UNKNOWN",
-    # Case variants
-    "reading": "READING",
-    "writing": "WRITING",
-    "sleeping": "SLEEPING",
-    "attentive": "ATTENTIVE",
-    "standing": "STANDING",
-    "talking": "TALKING",
+    "Attentive": "ATTENTIVE",
+    "Using Laptop": "WRITING",
+    "USING LAPTOP": "WRITING",
+    "Laptop": "WRITING",
+    "laptop": "WRITING",
+    "Bowed Down": "UNCERTAIN",
+    "BOWED DOWN": "UNCERTAIN",
+    "Distracted": "UNCERTAIN",
+    "Looking Away": "UNCERTAIN",
+    "LOOKING AWAY": "UNCERTAIN",
+    "Absent": "UNCERTAIN",
+    "UNKNOWN": "UNCERTAIN",
+    "Unknown": "UNCERTAIN",
 }
 
 class BehaviourDetector:
@@ -873,7 +872,16 @@ class BehaviourDetector:
                 upright_dist = max(sh_mid_y - ref_eye_y, ph * 0.40)
 
         # 6. Behaviour Decision Cascade
-        # Case A: WATCHING MOBILE
+        # Case A: HAND RAISING
+        # Wrist elevated above eye/head reference point
+        if has_pose and len(kps) >= 11 and cfs is not None:
+            left_hand_up = cfs[9] >= 0.25 and kps[9][1] < ref_eye_y - 20.0
+            right_hand_up = cfs[10] >= 0.25 and kps[10][1] < ref_eye_y - 20.0
+            if left_hand_up or right_hand_up or (best_fb and best_fb["label"] == "HAND RAISING" and best_fb["conf"] >= 0.30):
+                score = max(0.92, best_fb["conf"] if best_fb else 0.88)
+                return p_bbox, config.CLASS_TO_ID["HAND RAISING"], "HAND RAISING", score
+
+        # Case B: USING PHONE
         # If hand/wrist is raised near ear/face (phone-call posture), or person is
         # holding phone in lap/chest or in the background where full-frame object detector
         # cannot resolve a small phone, run a targeted crop check.
@@ -925,9 +933,9 @@ class BehaviourDetector:
                     if head_drop > 0.60:
                         two_handed_phone = True
 
-        if has_phone or two_handed_phone or (best_fb and best_fb["label"] == "WATCHING MOBILE" and best_fb["conf"] >= 0.25):
+        if has_phone or two_handed_phone or (best_fb and best_fb["label"] in ("USING PHONE", "WATCHING MOBILE") and best_fb["conf"] >= 0.25):
             score = max(0.93, phone_conf, best_fb["conf"] if best_fb else 0.0)
-            return p_bbox, config.CLASS_TO_ID["WATCHING MOBILE"], "WATCHING MOBILE", score
+            return p_bbox, config.CLASS_TO_ID["USING PHONE"], "USING PHONE", score
 
         # Pre-compute standing signals before sleeping check:
         # A standing student cannot be sleeping.
@@ -961,7 +969,7 @@ class BehaviourDetector:
         )
         is_standing_person = pose_standing or elevated_standing or full_body_tall or model_standing
 
-        # Case B: SLEEPING (head on desk / below shoulders / resting tilted on arm / low aspect ratio)
+        # Case C: SLEEPING (head on desk / below shoulders / resting tilted on arm / low aspect ratio)
         # Scale upright_dist threshold by person height so distant background students
         # (small ph) aren't falsely flagged as SLEEPING when leaning slightly forward.
         sleep_upright_thresh = max(8.0, min(22.0, ph * 0.14))
@@ -986,12 +994,12 @@ class BehaviourDetector:
             score = max(0.92, best_fb["conf"] if best_fb else 0.88)
             return p_bbox, config.CLASS_TO_ID["SLEEPING"], "SLEEPING", score
 
-        # Case C: STANDING — pose-grounded standing vs seated discrimination.
+        # Case D: STANDING — pose-grounded standing vs seated discrimination.
         if is_standing_person:
             score = max(0.90, best_fb["conf"] if best_fb else 0.0)
             return p_bbox, config.CLASS_TO_ID["STANDING"], "STANDING", score
 
-        # Case D: TALKING / LOOKING AWAY (Head turned sideways or talking to peer)
+        # Case E: TALKING / HEAD TURNED
         model_talking = bool(best_fb and best_fb["label"] == "TALKING" and best_fb["conf"] >= 0.16)
         if abs(yaw_ratio) > 0.36 or model_talking:
             turn_dir = 1 if yaw_ratio > 0 else -1
@@ -1013,10 +1021,8 @@ class BehaviourDetector:
             if has_peer or (model_talking and abs(yaw_ratio) > 0.15):
                 score = max(0.86, best_fb["conf"] if best_fb else 0.0)
                 return p_bbox, config.CLASS_TO_ID["TALKING"], "TALKING", score
-            elif abs(yaw_ratio) > 0.36:
-                return p_bbox, config.CLASS_TO_ID["LOOKING AWAY"], "LOOKING AWAY", 0.84
 
-        # Case E: READING / WRITING with object or model evidence
+        # Case F: READING / WRITING with object or model evidence
         if has_book or (best_fb and best_fb["label"] == "READING" and best_fb["conf"] >= 0.30 and head_drop > 0.50):
             score = max(0.92, book_conf, best_fb["conf"] if best_fb else 0.0)
             return p_bbox, config.CLASS_TO_ID["READING"], "READING", score
@@ -1029,13 +1035,14 @@ class BehaviourDetector:
             score = max(0.90, best_fb["conf"])
             return p_bbox, config.CLASS_TO_ID["WRITING"], "WRITING", score
 
-        # Case F: ATTENTIVE (head upright, facing front, looking at teacher/screen)
+        # Case G: ATTENTIVE / LISTENING (head upright, facing front, looking at teacher/screen)
         attentive_upright_thresh = max(14.0, min(30.0, ph * 0.20))
         if upright_dist > attentive_upright_thresh and abs(yaw_ratio) <= 0.36 and head_drop <= 0.62:
-            score = max(0.90, best_fb["conf"] if (best_fb and best_fb["label"] == "ATTENTIVE") else 0.88)
-            return p_bbox, config.CLASS_TO_ID["ATTENTIVE"], "ATTENTIVE", score
+            lbl = "ATTENTIVE" if (best_fb and best_fb["label"] == "ATTENTIVE") else "LISTENING"
+            score = max(0.88, best_fb["conf"] if (best_fb and best_fb["label"] in ("ATTENTIVE", "LISTENING")) else 0.84)
+            return p_bbox, config.CLASS_TO_ID[lbl], lbl, score
 
-        # Case G: Posture-based WRITING / READING / BOWED DOWN when head is tilted down
+        # Case H: Posture-based WRITING / READING when head is tilted down
         if head_drop > 0.62:
             # Check wrists for writing posture
             if has_pose and len(kps) >= 11 and cfs is not None and cfs[9] >= 0.20 and cfs[10] >= 0.20:
@@ -1046,31 +1053,13 @@ class BehaviourDetector:
                 return p_bbox, config.CLASS_TO_ID["WRITING"], "WRITING", max(0.86, best_fb["conf"])
             if best_fb and best_fb["label"] == "READING" and best_fb["conf"] >= 0.30:
                 return p_bbox, config.CLASS_TO_ID["READING"], "READING", max(0.86, best_fb["conf"])
-            # Lowered head without book or phone
-            return p_bbox, config.CLASS_TO_ID["BOWED DOWN"], "BOWED DOWN", 0.82
 
-        # Case H: BOWED DOWN
-        if head_drop > 0.78 or (best_fb and best_fb["label"] == "BOWED DOWN" and best_fb["conf"] >= 0.30):
-            score = max(0.84, best_fb["conf"] if best_fb else 0.0)
-            return p_bbox, config.CLASS_TO_ID["BOWED DOWN"], "BOWED DOWN", score
-
-        # Case H: AI Model Prediction Match
-        if best_fb and best_fb["conf"] >= 0.30:
+        # Case I: AI Model Prediction Match
+        if best_fb and best_fb["conf"] >= 0.35 and best_fb["label"] in config.CLASS_TO_ID:
             return p_bbox, config.CLASS_TO_ID[best_fb["label"]], best_fb["label"], best_fb["conf"]
 
-        # Default plausible upright person: if we detected a person at all,
-        # and no strong evidence of any other behaviour, they are most likely
-        # attentive (facing camera / board). Never return UNKNOWN for a clearly
-        # visible, non-sleeping, non-phone-using person.
-        if upright_dist > 20.0 or ph > 60.0:
-            return p_bbox, config.CLASS_TO_ID["ATTENTIVE"], "ATTENTIVE", 0.84
-
-        # Fallback: run per-person crop classification only if cascade didn't decide
-        crop_cid, crop_label, crop_score = self._classify_person_crop(frame, p_bbox)
-        if crop_label != "UNKNOWN" and crop_score >= 0.60:
-            return p_bbox, crop_cid, crop_label, crop_score
-
-        return p_bbox, config.CLASS_TO_ID["UNKNOWN"], "UNKNOWN", 0.0
+        # Insufficient evidence: Return UNCERTAIN instead of forcing a false label
+        return p_bbox, config.CLASS_TO_ID["UNCERTAIN"], "UNCERTAIN", 0.0
 
     def _track_and_classify_persons(self, frame, persist: bool = True) -> list[dict]:
         """Track person boxes and classify each student using multimodal fusion.

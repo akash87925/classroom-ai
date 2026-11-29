@@ -585,9 +585,10 @@ export default function LiveCamera() {
       if (bw > width * 0.96 && bh > height * 0.96) return // skip whole-screen spurious boxes
 
       // Per-class color — prefer live colorMap from API, fall back to constants.
-      const color = d.class_name === 'UNKNOWN'
-        ? '#64748B'
-        : (colorMap[d.class_name] || '#22D3EE')
+      const isUncertain = !d.class_name || d.class_name.toLowerCase().includes('uncertain') || d.class_name === 'UNKNOWN'
+      const color = isUncertain
+        ? '#94A3B8'
+        : (colorMap[d.class_name] || '#10B981')
 
       // ── Bounding box ──────────────────────────────────────────────
       ctx.lineWidth = lineW
@@ -613,8 +614,8 @@ export default function LiveCamera() {
 
       // ── Label pill: "ID: N | ACTIVITY | XX%" ─────────────────────
       const idPart = d.track_id != null ? `ID: ${d.track_id}` : 'ID: ?'
-      const actPart = (d.class_name || 'UNKNOWN').toUpperCase()
-      const pctPart = `${Math.round((d.confidence || 0) * 100)}%`
+      const actPart = isUncertain ? 'BEHAVIOUR UNCERTAIN' : (d.class_name || 'UNCERTAIN').toUpperCase()
+      const pctPart = isUncertain && (d.confidence || 0) < 0.44 ? '--' : `${Math.round((d.confidence || 0) * 100)}%`
       const label = `${idPart}  |  ${actPart}  |  ${pctPart}`
 
       ctx.font = `bold ${fontPx}px "Courier New", "Consolas", monospace`
@@ -1018,7 +1019,7 @@ export default function LiveCamera() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
-                    Multi-Model v3
+                    Multi-Model v5.0 (Calibrated Pose & Screen Inference)
                   </span>
                   <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-mono text-sky-300">
                     {Number.isFinite(latency) ? latency : 0}ms latency

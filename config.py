@@ -67,19 +67,19 @@ DISABLE_POSE_MODEL = os.getenv("CBD_DISABLE_POSE", "").lower() in ("1", "true", 
 
 
 # --------------------------------------------------------------------------- #
-# Behaviour classes — the 10 target behaviours required for classroom recognition.
+# Behaviour classes — the canonical target behaviours required for classroom recognition.
 # --------------------------------------------------------------------------- #
 CLASS_NAMES: list[str] = [
-    "READING",
+    "LISTENING",
     "WRITING",
-    "SLEEPING",
-    "ATTENTIVE",
-    "WATCHING MOBILE",
-    "STANDING",
+    "READING",
     "TALKING",
-    "BOWED DOWN",
-    "LOOKING AWAY",
-    "UNKNOWN",
+    "USING PHONE",
+    "SLEEPING",
+    "HAND RAISING",
+    "STANDING",
+    "ATTENTIVE",
+    "UNCERTAIN",
 ]
 
 CLASS_TO_ID: dict[str, int] = {name: idx for idx, name in enumerate(CLASS_NAMES)}
@@ -87,73 +87,88 @@ CLASS_TO_ID: dict[str, int] = {name: idx for idx, name in enumerate(CLASS_NAMES)
 for idx, name in enumerate(CLASS_NAMES):
     CLASS_TO_ID[name.title()] = idx
 # Legacy aliases — map old/alternative names to current canonical IDs
-CLASS_TO_ID["Using Phone"] = CLASS_TO_ID["WATCHING MOBILE"]
-CLASS_TO_ID["Watching Phone"] = CLASS_TO_ID["WATCHING MOBILE"]
-CLASS_TO_ID["WATCHING PHONE"] = CLASS_TO_ID["WATCHING MOBILE"]
-CLASS_TO_ID["Watching Mobile"] = CLASS_TO_ID["WATCHING MOBILE"]
-CLASS_TO_ID["Distracted"] = CLASS_TO_ID["LOOKING AWAY"]
-CLASS_TO_ID["Looking Away"] = CLASS_TO_ID["LOOKING AWAY"]
-CLASS_TO_ID["Absent"] = CLASS_TO_ID["UNKNOWN"]
-CLASS_TO_ID["USING LAPTOP"] = CLASS_TO_ID["ATTENTIVE"]
-CLASS_TO_ID["RAISING HAND"] = CLASS_TO_ID["ATTENTIVE"]
+CLASS_TO_ID["Watching Phone"] = CLASS_TO_ID["USING PHONE"]
+CLASS_TO_ID["WATCHING PHONE"] = CLASS_TO_ID["USING PHONE"]
+CLASS_TO_ID["Watching Mobile"] = CLASS_TO_ID["USING PHONE"]
+CLASS_TO_ID["WATCHING MOBILE"] = CLASS_TO_ID["USING PHONE"]
+CLASS_TO_ID["Using Phone"] = CLASS_TO_ID["USING PHONE"]
+CLASS_TO_ID["Raising Hand"] = CLASS_TO_ID["HAND RAISING"]
+CLASS_TO_ID["RAISING HAND"] = CLASS_TO_ID["HAND RAISING"]
+CLASS_TO_ID["Hand Raising"] = CLASS_TO_ID["HAND RAISING"]
+CLASS_TO_ID["Hand-Raising"] = CLASS_TO_ID["HAND RAISING"]
+CLASS_TO_ID["Distracted"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["Looking Away"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["LOOKING AWAY"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["Bowed Down"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["BOWED DOWN"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["Absent"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["UNKNOWN"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["Unknown"] = CLASS_TO_ID["UNCERTAIN"]
+CLASS_TO_ID["USING LAPTOP"] = CLASS_TO_ID["WRITING"]
 
 ID_TO_CLASS: dict[int, str] = {idx: name for idx, name in enumerate(CLASS_NAMES)}
 
 # Short but descriptive visual definition for each class (used in the UI and
 # in the annotation guide). These describe *visible posture and visual evidence only*.
 CLASS_DEFINITIONS: dict[str, str] = {
-    "READING": "Gaze oriented downward towards book/notes, reading posture, upper body steady.",
+    "LISTENING": "Student seated upright, gazing toward front/instructor, actively listening.",
     "WRITING": "Hand/arm posture and desk interaction consistent with writing on paper or notebook.",
-    "SLEEPING": "Head resting flat on desk or arm, face horizontal/buried, slumped posture.",
-    "ATTENTIVE": "Head and upper body upright, oriented forward toward board/teacher.",
-    "WATCHING MOBILE": "Mobile phone visible in hand or near lap, actively viewed with downward gaze.",
-    "STANDING": "Student standing upright or out of seat.",
+    "READING": "Gaze oriented downward towards book/notes, reading posture, upper body steady.",
     "TALKING": "Head turned sideways facing an adjacent peer with conversation posture.",
-    "BOWED DOWN": "Head and neck bowed downward towards chest or lap without resting on desk.",
-    "LOOKING AWAY": "Head turned away from board with no interaction — distracted or facing away.",
-    "UNKNOWN": "Activity ambiguous, heavily occluded, or insufficient visual evidence.",
+    "USING PHONE": "Mobile phone visible in hand or near lap, actively viewed or held near face.",
+    "SLEEPING": "Head resting flat on desk or arm, face horizontal/buried, slumped posture.",
+    "HAND RAISING": "Arm/wrist actively raised high above shoulder/head to question or answer.",
+    "STANDING": "Student standing upright with visible leg/torso verticality.",
+    "ATTENTIVE": "Head and upper body upright, oriented forward toward board/teacher with clear focus.",
+    "UNCERTAIN": "Activity ambiguous, heavily occluded, or insufficient visual evidence (Behaviour Uncertain).",
 }
 
 # Accent colour per class. Distinct, readable, and accessible.
 CLASS_COLORS: dict[str, str] = {
-    # Canonical 10-class colours
-    "READING": "#10B981",           # Emerald Green
-    "WRITING": "#06B6D4",           # Cyan / Blue
-    "SLEEPING": "#8B5CF6",          # Purple / Violet
-    "ATTENTIVE": "#0EA5E9",         # Bright Sky Blue
-    "WATCHING MOBILE": "#F59E0B",   # Amber / Orange
-    "STANDING": "#84CC16",          # Lime Green
+    "LISTENING": "#10B981",         # Emerald Green
+    "WRITING": "#3B82F6",           # Blue
+    "READING": "#06B6D4",           # Cyan
     "TALKING": "#EAB308",           # Yellow
-    "BOWED DOWN": "#F43F5E",        # Rose / Coral
-    "LOOKING AWAY": "#D946EF",      # Fuchsia / Purple-Pink
-    "UNKNOWN": "#64748B",           # Slate Gray
+    "USING PHONE": "#EC4899",       # Pink / Magenta
+    "SLEEPING": "#8B5CF6",          # Purple / Violet
+    "HAND RAISING": "#F97316",      # Bright Orange
+    "STANDING": "#84CC16",          # Lime Green
+    "ATTENTIVE": "#0EA5E9",         # Bright Sky Blue
+    "UNCERTAIN": "#64748B",         # Neutral Slate Gray
     # Legacy / title-case aliases for compatibility
-    "Reading": "#10B981",
-    "Writing": "#06B6D4",
-    "Sleeping": "#8B5CF6",
-    "Attentive": "#0EA5E9",
-    "Using Phone": "#F59E0B",
-    "Watching Phone": "#F59E0B",
-    "WATCHING PHONE": "#F59E0B",
-    "Watching Mobile": "#F59E0B",
-    "Standing": "#84CC16",
+    "Listening": "#10B981",
+    "Writing": "#3B82F6",
+    "Reading": "#06B6D4",
     "Talking": "#EAB308",
-    "Bowed Down": "#F43F5E",
-    "Looking Away": "#D946EF",
-    "Distracted": "#D946EF",
-    "Absent": "#94A3B8",
+    "Using Phone": "#EC4899",
+    "Sleeping": "#8B5CF6",
+    "Hand Raising": "#F97316",
+    "Standing": "#84CC16",
+    "Attentive": "#0EA5E9",
+    "Uncertain": "#64748B",
+    "WATCHING MOBILE": "#EC4899",
+    "Watching Mobile": "#EC4899",
+    "RAISING HAND": "#F97316",
+    "Raising Hand": "#F97316",
+    "BOWED DOWN": "#64748B",
+    "LOOKING AWAY": "#64748B",
+    "UNKNOWN": "#64748B",
     "Unknown": "#64748B",
 }
 
 # Dashboard KPI groups -> which classes contribute to each counter.
 KPI_GROUPS: dict[str, list[str]] = {
-    "reading": ["READING", "Reading"],
+    "listening": ["LISTENING", "Listening"],
     "writing": ["WRITING", "Writing"],
-    "sleeping": ["SLEEPING", "Sleeping"],
-    "attentive": ["ATTENTIVE", "Attentive"],
-    "watching_phone": ["WATCHING MOBILE", "WATCHING PHONE", "Watching Phone", "Using Phone", "Watching Mobile"],
-    "standing": ["STANDING", "Standing"],
+    "reading": ["READING", "Reading"],
     "talking": ["TALKING", "Talking"],
+    "using_phone": ["USING PHONE", "Using Phone", "WATCHING MOBILE", "WATCHING PHONE"],
+    "sleeping": ["SLEEPING", "Sleeping"],
+    "hand_raising": ["HAND RAISING", "Hand Raising", "RAISING HAND", "Raising Hand"],
+    "standing": ["STANDING", "Standing"],
+    "attentive": ["ATTENTIVE", "Attentive"],
+    "uncertain": ["UNCERTAIN", "Uncertain", "UNKNOWN", "Unknown"],
+}
     "bowed_down": ["BOWED DOWN", "Bowed Down"],
     "looking_away": ["LOOKING AWAY", "Looking Away", "Distracted"],
     "unknown": ["UNKNOWN", "Unknown", "Absent"],
