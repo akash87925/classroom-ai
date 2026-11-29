@@ -49,6 +49,31 @@
     z-index: 1;
   }
 
+  #nl-badge-frame,
+  #nl-badge,
+  iframe#nl-badge-frame,
+  [id*="nl-badge"],
+  [class*="nl-badge"],
+  iframe[src*="netlify"],
+  iframe[id*="netlify"],
+  div:has(> #nl-badge-frame),
+  div:has(> [id*="nl-badge"]) {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    max-width: 0 !important;
+    max-height: 0 !important;
+    position: fixed !important;
+    left: -99999px !important;
+    top: -99999px !important;
+    z-index: -99999 !important;
+    transform: scale(0) !important;
+    clip: rect(0, 0, 0, 0) !important;
+  }
+
   ::selection {
     background: rgba(16, 185, 129, 0.34);
     color: #ffffff;

@@ -362,27 +362,44 @@ export class LocalVisionEngine {
         }
       }
 
-      // ── D. STANDING VS SITTING (STRICT CRITERIA) ──────────────────────────
-      // Standing is ONLY valid when lower body (ankles or knees) is physically visible!
-      const anklesVisible = (lAnkle && lAnkle.y > vh * 0.60) || (rAnkle && rAnkle.y > vh * 0.60)
-      const kneesVisible = (lKnee && lKnee.y > vh * 0.50) || (rKnee && rKnee.y > vh * 0.50)
-      const hipsHigh = (lHip && lHip.y > vh * 0.38) || (rHip && rHip.y > vh * 0.38)
-      const fullBodyTallBox = (bh / Math.max(1, bw)) > 1.95 && bh > vh * 0.78
+      // ── D. STANDING VS SITTING (ROBUST MULTI-GEOMETRY DISCRIMINATION) ──────
+      // Case 1: Full-body standing (room/classroom view with legs/hips visible)
+      const anklesVisible = (lAnkle && lAnkle.y > vh * 0.50) || (rAnkle && rAnkle.y > vh * 0.50)
+      const kneesVisible = (lKnee && lKnee.y > vh * 0.42) || (rKnee && rKnee.y > vh * 0.42)
+      const hipsVisible = (lHip && lHip.y > vh * 0.35) || (rHip && rHip.y > vh * 0.35)
+      const isFullBodyStanding = anklesVisible || (kneesVisible && hipsVisible)
 
-      if (anklesVisible || (kneesVisible && hipsHigh && fullBodyTallBox)) {
+      // Case 2: Towering standing in front of webcam/desk camera
+      // When standing in front of a laptop/webcam, the person towers over the desk:
+      // - Head is at the very top of frame (y1 < 8% or nose < 28% of frame height)
+      // - Shoulders are elevated high (shoulderY < 45% of frame height)
+      // - Torso extends through the bottom of the camera frame (bh > 78% of frame height, y2 > 85%)
+      const isToweringStanding = (y1 < vh * 0.10 || (nose && nose.y < vh * 0.28)) &&
+                                 (shoulderY < vh * 0.45) &&
+                                 (bh > vh * 0.76 && y2 > vh * 0.85)
+
+      // Case 3: Tall bounding box aspect ratio when standing
+      const isTallStanding = (bh / Math.max(1, bw) > 1.40) && bh > vh * 0.70 && (hipsVisible || kneesVisible || anklesVisible)
+
+      const isStandingDetected = (isFullBodyStanding || isToweringStanding || isTallStanding) && !isHeadTiltedOnArm && !isSlumpedDown
+
+      if (isStandingDetected) {
         poseInfo.isStanding = true
         poseInfo.torsoPitch = 'standing'
-        logits['Standing'] = 8.0
-        logits['Attentive'] += 0.5
+        logits['Standing'] = 9.0
+        logits['Listening'] -= 5.0
+        logits['Attentive'] -= 4.0
+        logits['Sleeping'] = -15.0
+        logits['Writing'] -= 4.0
+        logits['Reading'] -= 4.0
       } else {
-        // Upper-body portrait = Sitting in chair at desk
         poseInfo.isStanding = false
         poseInfo.torsoPitch = 'sitting'
         logits['Standing'] = -15.0
       }
 
       // ── E. WRITING & READING ──────────────────────────────────────────────
-      if (nose && shoulderY && !wristNearFace && !hasPhone && !isHeadTiltedOnArm && !isSlumpedDown) {
+      if (nose && shoulderY && !wristNearFace && !hasPhone && !isHeadTiltedOnArm && !isSlumpedDown && !isStandingDetected) {
         const headDrop = nose.y - shoulderY
         if (headDrop > vh * 0.03 && headDrop <= vh * 0.08) {
           logits['Writing'] += 4.5
@@ -405,7 +422,7 @@ export class LocalVisionEngine {
       }
 
       // ── G. ATTENTIVE & LISTENING (NORMAL SITTING WITH UPRIGHT HEAD) ────────
-      if (!poseInfo.phoneNearby && !poseInfo.handRaised && !isHeadTiltedOnArm && !isSlumpedDown) {
+      if (!isStandingDetected && !poseInfo.phoneNearby && !poseInfo.handRaised && !isHeadTiltedOnArm && !isSlumpedDown) {
         if (nose && nose.y <= shoulderY + (vh * 0.02) && headTiltAngle < 0.20) {
           logits['Listening'] += 5.5
           logits['Attentive'] += 5.2
@@ -674,8 +691,17 @@ export class LocalVisionEngine {
         vh
       )
 
-      // Multi-frame temporal sliding window (5 frames) to stabilize predictions and eliminate flicker
+      // Multi-frame temporal sliding window to stabilize predictions and eliminate flicker
       const history = (bestMatch && bestMatch.probHistory) ? [...bestMatch.probHistory] : []
+
+      // If a decisive posture change occurs (standing up, raising hand, sleeping),
+      // flush old sitting history so detection responds immediately (<200ms) without lagging!
+      if (behaviourResult.poseInfo.isStanding || behaviourResult.poseInfo.isRestingOnArm || behaviourResult.poseInfo.handRaised) {
+        if (history.length > 0 && (history[0]['Listening'] > 0.3 || history[0]['Attentive'] > 0.3)) {
+          history.length = 0
+        }
+      }
+
       history.push(behaviourResult.probabilities)
       if (history.length > 5) history.shift()
 
